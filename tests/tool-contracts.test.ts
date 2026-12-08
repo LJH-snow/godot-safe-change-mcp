@@ -16,6 +16,7 @@ import { FileOperationAuditStore } from "../src/infrastructure/operation-audit-s
 import { InMemoryProjectLeaseStore } from "../src/infrastructure/project-lease-store.js";
 import { FileTaskStore } from "../src/infrastructure/task-store.js";
 import {
+  registerAcceptChangeTool,
   registerApplyChangeTool,
   registerConfirmChangeTool,
   registerEditorContextTool,
@@ -65,6 +66,7 @@ const ALL_TOOLS = [
   "run_current_scene",
   "run_scene",
   "rollback_scene_change",
+  "accept_scene_change",
   "create_task",
   "get_task",
   "task_status",
@@ -173,6 +175,7 @@ before(async () => {
   registerRunCurrentSceneTool(stubServer, changeCoordinator);
   registerRunSceneTool(stubServer, changeCoordinator);
   registerRollbackChangeTool(stubServer, changeCoordinator);
+  registerAcceptChangeTool(stubServer, changeCoordinator);
   registerOperationHistoryTool(stubServer, changeCoordinator);
   registerCreateTaskTool(stubServer, taskCoordinator);
   registerGetTaskTool(stubServer, taskCoordinator);

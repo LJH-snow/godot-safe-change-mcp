@@ -21,7 +21,9 @@ Enable Godot Safe Change Bridge in Project Settings > Plugins. The plugin starts
 - Script replace apply uses a bounded .gd path, expected file revision, temporary file and atomic rename; rollback restores the captured original content.
 - POST /v1/changes/apply accepts one bounded scene operation, including scene.create_node, scene.instantiate_scene, scene.set_property, scene.attach_script, scene.detach_script and scene.disconnect_signal, and commits scene changes through EditorUndoRedoManager.
 - scene.connect_signal and scene.disconnect_signal validate a current-scene signal, target method and exact connection, then record inverse callbacks in UndoRedo with the normal scene revision guard.
-- POST /v1/changes/rollback undoes only the latest applied plan when its plan ID and revision still match.
+- POST /v1/changes/apply stacks plans: when a plan is already applied, its rollback state is snapshotted below the new plan (at most 20 rollbackable plans per editor), and a failed apply restores it unchanged.
+- POST /v1/changes/rollback undoes only the latest applied plan when its plan ID and revision still match; after a successful rollback the next older applied plan becomes the latest one again.
+- POST /v1/changes/accept with {"projectRoot": ..., "planId": ...} releases the rollback state of that plan and every older applied plan in this editor and reports releasedPlanIds and remainingPlanIds. It never changes scenes or files; a plan with pending project-setting recovery cannot be accepted.
 - scene.detach_script clears only a node's existing project-local GDScript and records the original Script resource in UndoRedo for revision-guarded rollback.
 - scene.instantiate_scene loads an existing project-local PackedScene, assigns the instance root to the edited scene owner, and records add/remove callbacks in UndoRedo; the source scene revision is checked before apply.
 - POST /v1/project-settings/read returns one typed snapshot from the allowlisted project.godot settings. It is a project-level route and does not require a current scene; an unconfigured application/run/main_scene is reported as exists=false and value=null.

@@ -199,6 +199,10 @@ class SearchBridgeStub implements GodotBridge {
     throw new Error("not used");
   }
 
+  async acceptChange(): Promise<never> {
+    throw new Error("not used");
+  }
+
   async runCurrentScene(): Promise<never> {
     throw new Error("not used");
   }
@@ -301,6 +305,10 @@ class OverviewBridgeStub implements GodotBridge {
   }
 
   async rollbackChange(): Promise<never> {
+    throw new Error("not used");
+  }
+
+  async acceptChange(): Promise<never> {
     throw new Error("not used");
   }
 

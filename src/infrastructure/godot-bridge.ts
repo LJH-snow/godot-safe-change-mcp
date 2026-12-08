@@ -1,6 +1,8 @@
 import type { ProjectSettingKey } from "../domain/change-contracts.js";
 import type {
+  AcceptRequest,
   ApplyChangeRequest,
+  BridgeAcceptReport,
   AutoloadSnapshot,
   ChangeReport,
   EditorContext,
@@ -23,6 +25,7 @@ export interface GodotBridge {
   getContext(projectRoot: string): Promise<EditorContext>;
   applyChange(projectRoot: string, request: ApplyChangeRequest): Promise<ChangeReport>;
   rollbackChange(projectRoot: string, request: RollbackRequest): Promise<RollbackReport>;
+  acceptChange(projectRoot: string, request: AcceptRequest): Promise<BridgeAcceptReport>;
   searchProject(projectRoot: string, request: SearchProjectRequest): Promise<SearchProjectReport>;
   readScript(projectRoot: string, scriptPath: string): Promise<ScriptSnapshot>;
   readResource(projectRoot: string, resourcePath: string): Promise<ResourceSnapshot>;
@@ -72,6 +75,13 @@ export class PendingGodotBridge implements GodotBridge {
   }
 
   async rollbackChange(): Promise<RollbackReport> {
+    throw new DomainError(
+      ERROR_CODES.EDITOR_UNAVAILABLE,
+      "The Godot EditorPlugin bridge is not connected.",
+    );
+  }
+
+  async acceptChange(): Promise<BridgeAcceptReport> {
     throw new DomainError(
       ERROR_CODES.EDITOR_UNAVAILABLE,
       "The Godot EditorPlugin bridge is not connected.",

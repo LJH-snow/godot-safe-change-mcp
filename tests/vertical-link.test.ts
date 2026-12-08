@@ -232,6 +232,19 @@ class FakeGodotBridge implements GodotBridge {
     };
   }
 
+  accepted: string[] = [];
+
+  async acceptChange(_projectRoot: string, request: { planId: string }) {
+    this.accepted.push(request.planId);
+    return {
+      schemaVersion: "0.2" as const,
+      planId: request.planId,
+      status: "accepted" as const,
+      releasedPlanIds: [request.planId],
+      remainingPlanIds: [],
+    };
+  }
+
   async rollbackChange(_projectRoot: string, request: RollbackRequest): Promise<RollbackReport> {
     this.rolledBack.push(request);
     this.context = createContext("revision-3");
@@ -1768,7 +1781,7 @@ describe("ChangeCoordinator", () => {
     assert.equal(bridge.applied.length, 0);
   });
 
-  test("rejects another confirmed plan while an applied plan is still active", async () => {
+  test("stacks a second applied plan and limits rollback to the latest one", async () => {
     const bridge = new FakeGodotBridge();
     const coordinator = new ChangeCoordinator(bridge);
     const firstPlan = await coordinator.previewSceneChange({
@@ -1804,14 +1817,27 @@ describe("ChangeCoordinator", () => {
       expectedRevision: secondPlan.expectedRevision,
     });
 
-    await assert.rejects(
-      () => coordinator.applyChange({ planId: secondPlan.planId, projectRoot }),
-      (error: unknown) =>
-        error instanceof DomainError && error.code === ERROR_CODES.PLAN_ALREADY_APPLIED,
-    );
-    assert.equal(bridge.applied.length, 1);
+    const secondReport = await coordinator.applyChange({ planId: secondPlan.planId, projectRoot });
+    assert.equal(secondReport.status, "applied");
+    assert.equal(bridge.applied.length, 2);
 
-    await coordinator.rollbackChange({ planId: firstPlan.planId, projectRoot });
+    await assert.rejects(
+      () => coordinator.rollbackChange({ planId: firstPlan.planId, projectRoot }),
+      (error: unknown) =>
+        error instanceof DomainError &&
+        error.code === ERROR_CODES.OPERATION_REJECTED &&
+        (error.details as { latestAppliedPlanId?: string }).latestAppliedPlanId === secondPlan.planId,
+    );
+    assert.equal(bridge.rolledBack.length, 0);
+
+    await coordinator.rollbackChange({ planId: secondPlan.planId, projectRoot });
+    const accepted = await coordinator.acceptChange({ planId: firstPlan.planId, projectRoot });
+    assert.deepEqual(accepted.acceptedPlanIds, [firstPlan.planId]);
+    assert.deepEqual(accepted.remainingAppliedPlanIds, []);
+    await assert.rejects(
+      () => coordinator.rollbackChange({ planId: firstPlan.planId, projectRoot }),
+      (error: unknown) => error instanceof DomainError && error.code === ERROR_CODES.OPERATION_REJECTED,
+    );
   });
 
   test("runs the current scene through the bridge and returns diagnostics", async () => {
@@ -2410,6 +2436,30 @@ describe("ChangeCoordinator", () => {
     await assert.rejects(
       () => coordinator.applyChange({ projectRoot, planId: plan.planId }),
       (error: unknown) => error instanceof DomainError && error.code === ERROR_CODES.PLAN_ALREADY_APPLIED,
+    );
+
+    const otherPlan = await coordinator.previewSceneChange({
+      projectRoot,
+      reason: "Try to stack another plan on a pending recovery.",
+      operation: {
+        kind: "project.setting.set",
+        settingKey: "display/window/size/viewport_height",
+        value: 720,
+      } as never,
+    });
+    await coordinator.confirmChange({ projectRoot, planId: otherPlan.planId, expectedRevision: otherPlan.expectedRevision });
+    const appliedBeforeBlockedApply = bridge.applied.length;
+    await assert.rejects(
+      () => coordinator.applyChange({ projectRoot, planId: otherPlan.planId }),
+      (error: unknown) =>
+        error instanceof DomainError &&
+        error.code === ERROR_CODES.PROJECT_BUSY &&
+        (error.details as { planId?: string }).planId === plan.planId,
+    );
+    assert.equal(bridge.applied.length, appliedBeforeBlockedApply);
+    await assert.rejects(
+      () => coordinator.acceptChange({ projectRoot, planId: plan.planId }),
+      (error: unknown) => error instanceof DomainError && error.code === ERROR_CODES.PROJECT_BUSY,
     );
 
     const rolledBack = await coordinator.rollbackChange({ projectRoot, planId: plan.planId });

@@ -495,3 +495,11 @@
 - 新增两个 TaskCoordinator 回归；smoke 的 repair 任务 apply step 启用该策略并在真实 Godot 4.7.2 链路上验证（通过真实桥接重跑 main.tscn）。149 项测试、typecheck、build、package:check、release:check、`git diff --check` 全部通过。
 - 确认门控、revision guard、project lease 与审计路径全部复用，未扩大写入面；本条目不构成完整安全审计。
 - 保留边界：verify 阶段读回不匹配与部分写入状态仍无真实注入；journal 持久化要求 `.godot` 子目录可写；本条目不构成完整安全审计。
+
+## 2026-12-09 已应用计划栈、accept 与计划持久化
+
+- 修复多步开发的核心阻塞：此前一个计划 apply 后，同项目其他计划必须等它 rollback 才能 apply，且没有“接受”出口。现在已应用计划按项目入栈（最多 20 个），rollback 后进先出，`accept_scene_change` 定稿指定计划及更早计划并释放插件回滚状态。
+- 计划与已应用栈从进程内存迁移到 `FileChangePlanStore`（MCP 状态目录、原子写入、加载校验），MCP 重启后已确认/已应用计划不丢失。
+- 插件以快照/恢复既有 `last_*` 字段实现栈，未改动任何单个操作的 apply/rollback 代码路径；新增 `POST /v1/changes/accept` 只释放内存状态，不修改场景或文件。
+- 本地验证：157 项测试、typecheck、build；本机 Godot 4.7.2 全量 runtime smoke（含两个新阶段）通过。
+- 保留边界：rollback 仍需同一编辑器会话；计划文件不自动清理；不构成完整安全审计。
