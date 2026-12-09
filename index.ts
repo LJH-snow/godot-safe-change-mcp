@@ -24,6 +24,7 @@ import { registerProjectOverviewTool } from "./src/tools/project-overview.js";
 import { registerSearchProjectTool } from "./src/tools/project-search.js";
 import { registerFindReferencesTool } from "./src/tools/project-references.js";
 import { registerOperationHistoryTool } from "./src/tools/operation-history.js";
+import { registerListAppliedPlansTool } from "./src/tools/applied-plans.js";
 import { TaskCoordinator } from "./src/application/task-coordinator.js";
 import { FileTaskStore } from "./src/infrastructure/task-store.js";
 import {
@@ -67,6 +68,7 @@ export const projectOverview = registerProjectOverviewTool(server, projectServic
 export const searchProject = registerSearchProjectTool(server, projectSearchService);
 export const findReferences = registerFindReferencesTool(server, referenceService);
 export const operationHistory = registerOperationHistoryTool(server, changeCoordinator);
+export const listAppliedPlans = registerListAppliedPlansTool(server, changeCoordinator);
 export const editorContext = registerEditorContextTool(server, changeCoordinator);
 export const previewSceneChange = registerPreviewSceneChangeTool(server, changeCoordinator);
 export const previewDiagnosticRepair = registerPreviewDiagnosticRepairTool(server, changeCoordinator);

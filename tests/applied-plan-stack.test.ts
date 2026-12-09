@@ -34,6 +34,7 @@ class StackingBridge implements GodotBridge {
   readonly acceptCalls: string[] = [];
   readonly rollbackCalls: RollbackRequest[] = [];
   sessionId: string | undefined = "session-1";
+  offline = false;
 
   /** Simulates an editor restart without saving: in-memory rollback state and unsaved scene edits are gone. */
   restartEditor(sessionId: string): void {
@@ -46,6 +47,9 @@ class StackingBridge implements GodotBridge {
   }
 
   async getContext(): Promise<EditorContext> {
+    if (this.offline) {
+      throw new DomainError(ERROR_CODES.EDITOR_UNAVAILABLE, "The Godot EditorPlugin bridge is unavailable.");
+    }
     return {
       schemaVersion: "0.2",
       projectRoot,
@@ -409,4 +413,76 @@ describe("applied plan stack", () => {
     assert.equal(bridge.rollbackCalls.length, 1);
     assert.equal("editorSessionId" in bridge.rollbackCalls[0]!, false);
   });
+  test("list_applied_plans reports the stack oldest first and only the latest plan as rollbackable", async () => {
+    const bridge = new StackingBridge();
+    const stateDirectory = await freshStateDirectory();
+    const coordinator = coordinatorFor(bridge, stateDirectory);
+    const empty = await coordinator.listAppliedPlans({ projectRoot });
+    assert.deepEqual(empty.plans, []);
+    assert.equal(empty.latestPlanId, null);
+    assert.equal(empty.editorConnection, "connected");
+    assert.equal(empty.currentEditorSessionId, "session-1");
+    assert.equal(empty.maxAppliedPlans, MAX_APPLIED_PLANS);
+
+    const first = await applyMarker(coordinator, "First");
+    const second = await applyMarker(coordinator, "Second");
+    const report = await coordinator.listAppliedPlans({ projectRoot });
+    assert.deepEqual(report.plans.map((plan) => plan.planId), [first, second]);
+    assert.equal(report.latestPlanId, second);
+    assert.deepEqual(
+      report.plans.map((plan) => [plan.rollbackAvailable, plan.blockedReason, plan.sessionEnded]),
+      [[false, "not_latest", false], [true, null, false]],
+    );
+    assert.equal(report.plans[1]?.reason, "Add Second.");
+    assert.equal(report.plans[1]?.operationKind, "scene.create_node");
+    assert.equal(report.plans[1]?.appliedEditorSessionId, "session-1");
+    assert.deepEqual(report.missingPlanIds, []);
+
+    await coordinator.rollbackChange({ projectRoot, planId: second });
+    const afterRollback = await coordinator.listAppliedPlans({ projectRoot });
+    assert.deepEqual(afterRollback.plans.map((plan) => [plan.planId, plan.rollbackAvailable]), [[first, true]]);
+  });
+
+  test("list_applied_plans explains ended sessions, an offline editor, recovery, and missing records", async () => {
+    const bridge = new StackingBridge();
+    const stateDirectory = await freshStateDirectory();
+    const coordinator = coordinatorFor(bridge, stateDirectory);
+    const first = await applyMarker(coordinator, "First");
+    const second = await applyMarker(coordinator, "Second");
+
+    bridge.restartEditor("session-2");
+    const restarted = await coordinator.listAppliedPlans({ projectRoot });
+    assert.equal(restarted.currentEditorSessionId, "session-2");
+    assert.deepEqual(
+      restarted.plans.map((plan) => [plan.sessionEnded, plan.blockedReason]),
+      [[true, "not_latest"], [true, "editor_session_ended"]],
+    );
+
+    bridge.offline = true;
+    const offline = await coordinator.listAppliedPlans({ projectRoot });
+    assert.equal(offline.editorConnection, "disconnected");
+    assert.equal(offline.currentEditorSessionId, null);
+    assert.deepEqual(
+      offline.plans.map((plan) => [plan.sessionEnded, plan.blockedReason]),
+      [[false, "not_latest"], [false, "editor_unavailable"]],
+    );
+    bridge.offline = false;
+
+    // Pending project-setting recovery is journaled by the plugin and survives a restart.
+    const store = new FileChangePlanStore(stateDirectory);
+    const latest = await store.load(projectRoot, second);
+    await store.save(projectRoot, { ...latest!, recoveryRequired: true });
+    const recovering = await coordinator.listAppliedPlans({ projectRoot });
+    assert.deepEqual(
+      [recovering.plans[1]?.recoveryRequired, recovering.plans[1]?.rollbackAvailable, recovering.plans[1]?.blockedReason],
+      [true, true, null],
+    );
+
+    const [plansDirectory] = (await readdir(stateDirectory)).filter((entry) => entry.startsWith("plans-"));
+    await writeFile(path.join(stateDirectory, plansDirectory!, first + ".json"), "{ corrupted");
+    const missing = await coordinator.listAppliedPlans({ projectRoot });
+    assert.deepEqual(missing.missingPlanIds, [first]);
+    assert.deepEqual(missing.plans.map((plan) => plan.planId), [second]);
+  });
+
 });

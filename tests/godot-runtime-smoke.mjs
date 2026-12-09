@@ -2411,6 +2411,20 @@ try {
   const stackedContext = await readEditorContext(fixtureRoot);
   assertValueClose(sceneNode(stackedContext, "CiStacked")?.properties.position, { x: 32, y: 16 }, "CiStacked.position");
   assert.match(await readFile(scriptPath, "utf8"), /# ci-stack/);
+  const stackListing = structured(await request("tools/call", {
+    name: "list_applied_plans",
+    arguments: { projectRoot: fixtureRoot },
+  }));
+  assert.equal(stackListing.editorConnection, "connected");
+  assert.equal(stackListing.latestPlanId, stackScript.plan.planId);
+  assert.deepEqual(
+    stackListing.plans.slice(-3).map((plan) => [plan.planId, plan.rollbackAvailable, plan.blockedReason]),
+    [
+      [stackCreate.plan.planId, false, "not_latest"],
+      [stackMove.plan.planId, false, "not_latest"],
+      [stackScript.plan.planId, true, null],
+    ],
+  );
   await expectToolError("rollback_scene_change", {
     projectRoot: fixtureRoot,
     planId: stackCreate.plan.planId,
@@ -2869,6 +2883,17 @@ try {
   assert.match(restartedContext.editorSessionId ?? "", /^[0-9a-f]{32}$/);
   assert.notEqual(restartedContext.editorSessionId, sessionContext.editorSessionId);
   assert.equal(sceneNode(restartedContext, "CiSessionMarker"), undefined, "the unsaved scene edit does not survive the restart");
+  const restartListing = structured(await request("tools/call", {
+    name: "list_applied_plans",
+    arguments: { projectRoot: fixtureRoot },
+  }));
+  assert.equal(restartListing.currentEditorSessionId, restartedContext.editorSessionId);
+  assert.equal(restartListing.latestPlanId, sessionPlan.plan.planId);
+  const restartLatest = restartListing.plans.at(-1);
+  assert.deepEqual(
+    [restartLatest?.sessionEnded, restartLatest?.rollbackAvailable, restartLatest?.blockedReason],
+    [true, false, "editor_session_ended"],
+  );
   await expectToolError("rollback_scene_change", {
     projectRoot: fixtureRoot,
     planId: sessionPlan.plan.planId,

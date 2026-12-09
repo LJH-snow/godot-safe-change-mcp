@@ -20,6 +20,9 @@ import type {
   OperationAuditEntry,
   OperationHistoryInput,
   OperationHistoryReport,
+  AppliedPlanSummary,
+  AppliedPlansReport,
+  ListAppliedPlansInput,
   OperationKind,
   PreviewRepairFromDiagnosticInput,
   ResourceSnapshot,
@@ -29,7 +32,7 @@ import type {
   ScriptSnapshot,
 } from "../domain/contracts.js";
 import { previewRepairFromDiagnosticInputSchema, projectSettingSnapshotSchema } from "../domain/contracts.js";
-import { operationHistoryInputSchema } from "../domain/contracts.js";
+import { listAppliedPlansInputSchema, operationHistoryInputSchema } from "../domain/contracts.js";
 import { runSceneInputSchema } from "../domain/contracts.js";
 import { DomainError, ERROR_CODES } from "../domain/errors.js";
 import type { GodotBridge } from "../infrastructure/godot-bridge.js";
@@ -1509,6 +1512,76 @@ export class ChangeCoordinator {
       schemaVersion: "0.1",
       projectRoot,
       operations: await this.auditStore.list(projectRoot, parsedInput.limit ?? 20),
+    };
+  }
+
+  /**
+   * Reports the applied plan stack (oldest first) with what currently blocks a
+   * rollback. Read-only: it never takes the project lease or touches the editor
+   * beyond reading its context, and it still answers when the editor is offline.
+   */
+  async listAppliedPlans(input: ListAppliedPlansInput): Promise<AppliedPlansReport> {
+    const parsedInput = listAppliedPlansInputSchema.parse(input);
+    const projectRoot = await normalizeProjectRoot(parsedInput.projectRoot);
+    let currentEditorSessionId: string | null = null;
+    let editorConnected = false;
+    try {
+      const context = await this.bridge.getContext(projectRoot);
+      editorConnected = context.connection === "connected";
+      currentEditorSessionId = editorConnected ? (context.editorSessionId ?? null) : null;
+    } catch (error) {
+      if (
+        !(error instanceof DomainError) ||
+        (error.code !== ERROR_CODES.EDITOR_UNAVAILABLE && error.code !== ERROR_CODES.BRIDGE_PROTOCOL_ERROR)
+      ) {
+        throw error;
+      }
+    }
+
+    const stack = await this.planStore.readAppliedStack(projectRoot);
+    const plans: AppliedPlanSummary[] = [];
+    const missingPlanIds: string[] = [];
+    for (const [index, planId] of stack.entries()) {
+      const storedPlan = await this.planStore.load(projectRoot, planId);
+      if (storedPlan === null) {
+        missingPlanIds.push(planId);
+        continue;
+      }
+      const recoveryRequired = storedPlan.recoveryRequired === true;
+      const sessionEnded =
+        storedPlan.appliedEditorSessionId !== undefined &&
+        currentEditorSessionId !== null &&
+        currentEditorSessionId !== storedPlan.appliedEditorSessionId;
+      const blockedReason =
+        index !== stack.length - 1
+          ? ("not_latest" as const)
+          : !editorConnected
+            ? ("editor_unavailable" as const)
+            : sessionEnded && !recoveryRequired
+              ? ("editor_session_ended" as const)
+              : null;
+      plans.push({
+        planId,
+        reason: storedPlan.plan.reason,
+        operationKind: storedPlan.plan.operations[0]?.kind ?? "unknown",
+        appliedRevision: storedPlan.appliedRevision ?? null,
+        appliedEditorSessionId: storedPlan.appliedEditorSessionId ?? null,
+        recoveryRequired,
+        sessionEnded,
+        rollbackAvailable: blockedReason === null,
+        blockedReason,
+      });
+    }
+
+    return {
+      schemaVersion: "0.1",
+      projectRoot,
+      editorConnection: editorConnected ? "connected" : "disconnected",
+      currentEditorSessionId,
+      maxAppliedPlans: MAX_APPLIED_PLANS,
+      latestPlanId: stack.at(-1) ?? null,
+      plans,
+      missingPlanIds,
     };
   }
 

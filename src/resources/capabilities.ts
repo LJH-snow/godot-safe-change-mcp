@@ -24,6 +24,7 @@ const capabilities = {
     "search_project",
     "find_references",
     "operation_history",
+    "list_applied_plans",
     "editor_context",
     "preview_diagnostic_repair",
     "preview_scene_change",
