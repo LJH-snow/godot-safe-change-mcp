@@ -8,6 +8,7 @@ import {
   scriptPathSchema,
   sceneSetPropertySchema,
   type ApplyChangeInput,
+  type ChangeOperation,
   type ChangePlan,
   type ConfirmChangeInput,
   type PreviewSceneChangeInput,
@@ -1299,35 +1300,13 @@ export class ChangeCoordinator {
     }
 
     if (storedPlan.appliedFileRevision !== undefined && !storedPlan.recoveryRequired) {
-      if (
-        operation.kind !== "script.replace_range" &&
-        operation.kind !== "script.create_file" &&
-        operation.kind !== "resource.replace_reference" &&
-        operation.kind !== "project.input_action.add_key" &&
-        operation.kind !== "project.input_action.remove_key" &&
-        operation.kind !== "project.input_action.replace_key" &&
-        operation.kind !== "project.autoload.add" &&
-        operation.kind !== "project.autoload.remove" &&
-        operation.kind !== "project.setting.set" &&
-        operation.kind !== "scene.instantiate_scene"
-      ) {
+      const snapshot = await this.readFileRevisionSnapshot(storedPlan.plan.projectRoot, operation);
+      if (snapshot === null) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
           "The applied file revision is only valid for file and project setting operations.",
         );
       }
-      const snapshot =
-        operation.kind === "script.replace_range" || operation.kind === "script.create_file"
-          ? await this.bridge.readScript(storedPlan.plan.projectRoot, operation.scriptPath)
-          : operation.kind === "resource.replace_reference"
-            ? await this.bridge.readResource(storedPlan.plan.projectRoot, operation.resourcePath)
-            : operation.kind === "scene.instantiate_scene"
-              ? await this.bridge.readResource(storedPlan.plan.projectRoot, operation.scenePath)
-              : operation.kind === "project.autoload.add" || operation.kind === "project.autoload.remove"
-                ? await this.bridge.readAutoload(storedPlan.plan.projectRoot, operation.name)
-                : operation.kind === "project.setting.set"
-                  ? await this.bridge.readProjectSetting(storedPlan.plan.projectRoot, operation.settingKey)
-                  : await this.bridge.readInputAction(storedPlan.plan.projectRoot, operation.actionName);
       if (snapshot.revision !== storedPlan.appliedFileRevision) {
         throw new DomainError(
           ERROR_CODES.REVISION_CONFLICT,
@@ -1668,35 +1647,13 @@ export class ChangeCoordinator {
     }
 
     if (plan.expectedFileRevision !== null) {
-      if (
-        operation.kind !== "script.replace_range" &&
-        operation.kind !== "script.create_file" &&
-        operation.kind !== "resource.replace_reference" &&
-        operation.kind !== "project.input_action.add_key" &&
-        operation.kind !== "project.input_action.remove_key" &&
-        operation.kind !== "project.input_action.replace_key" &&
-        operation.kind !== "project.autoload.add" &&
-        operation.kind !== "project.autoload.remove" &&
-        operation.kind !== "project.setting.set" &&
-        operation.kind !== "scene.instantiate_scene"
-      ) {
+      const snapshot = await this.readFileRevisionSnapshot(plan.projectRoot, operation);
+      if (snapshot === null) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
           "The plan file revision is only valid for file and project setting operations.",
         );
       }
-      const snapshot =
-        operation.kind === "script.replace_range" || operation.kind === "script.create_file"
-          ? await this.bridge.readScript(plan.projectRoot, operation.scriptPath)
-          : operation.kind === "resource.replace_reference"
-            ? await this.bridge.readResource(plan.projectRoot, operation.resourcePath)
-            : operation.kind === "scene.instantiate_scene"
-              ? await this.bridge.readResource(plan.projectRoot, operation.scenePath)
-              : operation.kind === "project.autoload.add" || operation.kind === "project.autoload.remove"
-                ? await this.bridge.readAutoload(plan.projectRoot, operation.name)
-                : operation.kind === "project.setting.set"
-                  ? await this.bridge.readProjectSetting(plan.projectRoot, operation.settingKey)
-                  : await this.bridge.readInputAction(plan.projectRoot, operation.actionName);
       if (snapshot.revision !== plan.expectedFileRevision) {
         throw new DomainError(
           ERROR_CODES.REVISION_CONFLICT,
@@ -1707,6 +1664,37 @@ export class ChangeCoordinator {
           },
         );
       }
+    }
+  }
+
+  /**
+   * Reads the snapshot whose revision guards a file-backed operation, or returns
+   * null (without reading anything) for operations that carry no file revision.
+   * Apply and rollback share this so a new file-backed kind is added in one place.
+   */
+  private async readFileRevisionSnapshot(
+    projectRoot: string,
+    operation: ChangeOperation,
+  ): Promise<{ revision: string } | null> {
+    switch (operation.kind) {
+      case "script.replace_range":
+      case "script.create_file":
+        return this.bridge.readScript(projectRoot, operation.scriptPath);
+      case "resource.replace_reference":
+        return this.bridge.readResource(projectRoot, operation.resourcePath);
+      case "scene.instantiate_scene":
+        return this.bridge.readResource(projectRoot, operation.scenePath);
+      case "project.autoload.add":
+      case "project.autoload.remove":
+        return this.bridge.readAutoload(projectRoot, operation.name);
+      case "project.setting.set":
+        return this.bridge.readProjectSetting(projectRoot, operation.settingKey);
+      case "project.input_action.add_key":
+      case "project.input_action.remove_key":
+      case "project.input_action.replace_key":
+        return this.bridge.readInputAction(projectRoot, operation.actionName);
+      default:
+        return null;
     }
   }
 
