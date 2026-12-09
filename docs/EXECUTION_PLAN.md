@@ -92,7 +92,7 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 - `task_plan.md`：Phase 45 标为 complete。
 - `progress.md`：追加 `## <日期> v1.4.0 发布` 条目。
 
-## 4. Phase 46：计划文件保留与清理
+## 4. Phase 46：计划文件保留与清理 ✅ `661edfc`（#61）
 
 **问题**：`FileChangePlanStore` 会在 `<stateDir>/plans-<projectKey>/` 下为每个 preview 写一个 JSON 文件，这些文件从不删除，长期使用会无限增长。
 
@@ -129,7 +129,7 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 - README 三语环境变量表、CHANGELOG Unreleased、`task_plan.md`、`progress.md`。
 - 本地门禁（不改插件，Godot smoke 可选，CI 会跑）→ PR → 合并 → 证据 PR。
 
-## 5. Phase 47：编辑器重启后的回滚（设计调研，需要用户决策）
+## 5. Phase 47：编辑器重启后的回滚（设计调研，需要用户决策）📝 设计见 `docs/design/persistent-rollback.md`，等待决策
 
 **问题**：插件的回滚依赖同一编辑器会话中的 UndoRedo 与内存里的 `last_*` 快照。编辑器重启后，已应用的计划只能 accept，不能 rollback。
 

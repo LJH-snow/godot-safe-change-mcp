@@ -516,13 +516,20 @@
 
 ## Phase 46 — 持久化计划的保留与清理
 
-状态：in_progress
+状态：complete
 
 - [x] `ChangePlanStore` 新增 `prune(projectRoot, { retentionDays, now })`，File 与 InMemory 两种实现：accepted/rolled_back 超过 `GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS`（默认 7 天）删除，preview/confirmed 保留 4 倍时间（给暂停中的 task 留余地），`applied` 状态与 `applied-stack.json` 内的 id 永不删除；无法解析的 `*.json` 按 7 天清理，残留 `.*.tmp` 超过 1 小时清理，非安全文件名与其他文件不碰；删除前复核 mtime，避免删掉并发刚保存的记录。
 - [x] `ChangeCoordinator` 在 preview 保存后 fire-and-forget 触发 `prunePlansIfDue`，同一项目每进程每 10 分钟最多一次；清理失败只 `console.warn`，不影响 preview；环境变量非整数回退默认值，`0` 关闭清理；构造函数新增可选 `ChangeCoordinatorOptions`（保留天数、间隔、时钟）。
 - [x] 新增 `tests/plan-retention.test.ts`（6 项：按状态与年龄清理及保护规则、关闭与目录缺失、InMemory 规则一致、节流、失败与关闭不影响 preview、环境变量解析）；165 项测试、typecheck、build、package smoke、release:check、`git diff --check` 通过。未改插件与桥接，不新增 MCP 工具或对外契约。
 - [x] 文档：README 三语计划栈段落补充保留规则，`.env.example` 新增 `GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS=7`，CHANGELOG Unreleased 新增条目。
-- [ ] feature branch 四项 required checks 通过后以 merge commit 合入 protected `main`，再写回 PR/run/merge evidence。
+- [x] feature branch PR #61 CI run `48310511987` 四项 required checks（check、npm package boundary、Godot 4.5.1 runtime、Godot 4.7.2 runtime）全部通过，并以 merge commit `661edfcf13d47afc62e2c6613a712f24fdf32662` 合入 protected `main`。
+
+## Phase 47 — 编辑器重启后回滚：设计调研
+
+状态：awaiting decision
+
+- [x] 设计文档 `docs/design/persistent-rollback.md`：梳理场景类（EditorUndoRedo、插件不保存场景、指纹不含 group/signal/unique name）、文件类（内存原文 + file revision）、项目设置（已有 recovery journal）三类回滚依据；评估方案 D（`EDITOR_SESSION_ENDED` 明确报告）、A（文件类持久 journal，需配套“仅放弃栈顶”语义）、B（场景类反向操作合成），否决 `.tscn` 字节快照。
+- [ ] 等待用户决定实施范围（D / D+A / D+A+B 首批）；决定前不修改实现。
 
 ## 完成定义
 
