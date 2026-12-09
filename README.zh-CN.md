@@ -141,7 +141,7 @@ Inspector 只用于本地开发、手工验收和演示；CI 和生产入口不�
 6. 需要撤销时调用 <code>rollback_scene_change</code>；revision 不一致时系统会拒绝覆盖用户修改。
 7. 变更验证通过后调用 <code>accept_scene_change</code> 定稿。
 
-已应用的计划会入栈，多步修改（创建节点 → 设置属性 → 挂载脚本）可以逐个计划 apply，不必先撤销前一步。Rollback 按后进先出执行：只能撤销最近一次应用的计划，较新的计划撤销后较旧的计划才重新可撤销。<code>accept_scene_change</code> 会把指定计划及所有更早的已应用计划定稿，并释放编辑器中的回滚状态；更新的计划仍可撤销。每个项目最多保留 20 个已应用但未 accept 的计划。计划与已应用栈持久化在 MCP 状态目录（<code>GODOT_SAFE_CHANGE_STATE_DIR</code>，默认 <code>~/.godot-safe-change-mcp</code>），MCP 服务重启后已确认、已应用的计划仍然有效；但 rollback 仍需同一个编辑器会话，因为 Godot UndoRedo 历史保存在编辑器中。编辑器重启后，对此前计划的 rollback 会返回 <code>EDITOR_SESSION_ENDED</code>，不会改动项目；此时可以用 <code>accept_scene_change</code> 定稿，或预览一个新计划来撤销它。过期的计划记录会自动清理：已 accept 或已回滚的计划保留 <code>GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS</code> 天（默认 7 天），未应用的预览和确认保留其 4 倍时间，已应用的计划及仍在已应用栈中的计划永不清理；设为 <code>0</code> 可关闭清理。
+已应用的计划会入栈，多步修改（创建节点 → 设置属性 → 挂载脚本）可以逐个计划 apply，不必先撤销前一步。Rollback 按后进先出执行：只能撤销最近一次应用的计划，较新的计划撤销后较旧的计划才重新可撤销。<code>accept_scene_change</code> 会把指定计划及所有更早的已应用计划定稿，并释放编辑器中的回滚状态；更新的计划仍可撤销。每个项目最多保留 20 个已应用但未 accept 的计划。计划与已应用栈持久化在 MCP 状态目录（<code>GODOT_SAFE_CHANGE_STATE_DIR</code>，默认 <code>~/.godot-safe-change-mcp</code>），MCP 服务重启后已确认、已应用的计划仍然有效；但 rollback 仍需同一个编辑器会话，因为 Godot UndoRedo 历史保存在编辑器中。场景类操作只修改编辑器内存中的场景；<code>scene.save</code> 经同样的预览和确认把当前打开的场景写入它的 <code>.tscn</code>，回滚时只要文件自保存后未被改动，就恢复保存前的原始字节。编辑器重启后，对此前计划的 rollback 会返回 <code>EDITOR_SESSION_ENDED</code>，不会改动项目；此时可以用 <code>accept_scene_change</code> 定稿，或预览一个新计划来撤销它。过期的计划记录会自动清理：已 accept 或已回滚的计划保留 <code>GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS</code> 天（默认 7 天），未应用的预览和确认保留其 4 倍时间，已应用的计划及仍在已应用栈中的计划永不清理；设为 <code>0</code> 可关闭清理。
 
 ## 工作流
 
@@ -168,7 +168,7 @@ flowchart LR
 | 编辑器上下文 | <code>editor_context</code> | 返回完整当前场景树（含节点分组）、选中节点安全属性、打开资源、运行状态和诊断。 |
 | 场景结构 | create、delete、reparent、rename、duplicate、reorder、instantiate、connect/disconnect signal、add/remove group | 所有 NodePath、名称、父子关系、实例源路径、兄弟索引、signal/method 和分组名都经过边界校验；连接、断开和分组变更通过 Godot UndoRedo apply/rollback。 |
 | 场景内容 | <code>scene.set_property</code>、<code>scene.attach_script</code>、<code>scene.detach_script</code>、<code>scene.set_unique_name</code> | 仅开放 visible、position、rotation_degrees、scale、size、text、color，以及项目内现有 GDScript 的挂载/卸载和场景唯一名 %Name 暴露。 |
-| 文件/设置 | resource reference、input action、script 创建与区间、autoload 注册、<code>project.setting.set</code> | 使用文件或 project.godot 完整字节 revision guard、独立磁盘读回、原子写入、按原始字节恢复，并在验证后支持受保护 rollback。 |
+| 文件/设置 | <code>scene.save</code>、resource reference、input action、script 创建与区间、autoload 注册、<code>project.setting.set</code> | 使用文件或 project.godot 完整字节 revision guard、独立磁盘读回、原子写入、按原始字节恢复，并在验证后支持受保护 rollback。 |
 | 运行诊断 | <code>run_current_scene</code>、<code>run_scene</code> | 返回 run ID、状态、输出、warning、error、source、line 和 NodePath。 |
 | 多步骤任务 | create/get/advance/pause/resume/cancel | 支持 verify_scene_state、verify_resource_state、verify_script_state、verify_diagnostics、诊断修复预览和 step-level operation ID。 |
 | 变更栈 | <code>list_applied_plans</code>、<code>accept_scene_change</code>、<code>rollback_scene_change</code> | 每个项目最多 20 个入栈的已应用计划，后进先出 rollback，accept 定稿，计划跨 MCP 重启持久化。 |

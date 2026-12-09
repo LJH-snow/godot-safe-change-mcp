@@ -320,6 +320,13 @@ export const sceneDetachScriptSchema = z
   })
   .strict();
 
+export const sceneSaveSchema = z
+  .object({
+    kind: z.literal("scene.save"),
+    scenePath: scenePathSchema.describe("res:// path of the scene that is currently open in the editor."),
+  })
+  .strict();
+
 export const resourceReplaceReferenceSchema = z
   .object({
     kind: z.literal("resource.replace_reference"),
@@ -471,6 +478,7 @@ export const changeOperationSchema = z.union([
   sceneSetPropertySchema,
   sceneAttachScriptSchema,
   sceneDetachScriptSchema,
+  sceneSaveSchema,
   resourceReplaceReferenceSchema,
   inputActionAddKeySchema,
   inputActionRemoveKeySchema,
@@ -677,6 +685,12 @@ export const scriptCreateFileDiffSchema = z
   })
   .strict();
 
+export const sceneSaveDiffSchema = z.object({
+  kind: z.literal("scene.save"),
+  target: z.string().min(1),
+  summary: z.string().min(1),
+});
+
 export const resourceReferenceDiffSchema = z.object({
   kind: z.literal("resource.replace_reference"),
   target: z.string().min(1),
@@ -853,6 +867,7 @@ export const changeDiffSchema = z.union([
   scenePropertyDiffSchema,
   sceneAttachScriptDiffSchema,
   sceneDetachScriptDiffSchema,
+  sceneSaveDiffSchema,
   resourceReferenceDiffSchema,
   inputActionDiffSchema,
   inputActionRemoveKeyDiffSchema,

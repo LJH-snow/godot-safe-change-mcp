@@ -180,3 +180,17 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 - 一个计划包含多个操作（批量预览/应用）：改变“一个计划恰好一个操作”的契约与原子性语义。
 - 编辑器重启后回滚的方案 A / B（见 `docs/design/persistent-rollback.md`）。
 - 本地分支 `fix/project-setting-hardening`：本地有一个未合入 `main` 的提交（`f2f31e7`），保留待确认。
+
+## 8. 第三轮：`scene.save`（用户 2026-12-09 同意）
+
+基线：`main` @ `475a9fe`。用户同意新增 `scene.save` 这一写操作类型；自主执行规则（第 1 节）不变，范围仅限本节。
+
+### Phase 52：受限场景保存 `scene.save`
+
+- **问题**：插件从不保存场景，场景类修改只在编辑器内存里，用户不手动保存就会丢失（编辑器重启 smoke 已实测）。`docs/PLAN.md` 的目标场景明确包含“……并保存”。
+- **契约**：`{ kind: "scene.save", scenePath }`，`scenePath` 必须是项目内 `.tscn` 且等于当前打开的场景；照常 preview → confirm → apply，受场景 revision 与 `.tscn` 文件 revision 双重守卫。
+- **apply**：插件读取并保留原始字节，调用 `EditorInterface.save_scene()`；保存失败且文件已变化时按原字节恢复。应用状态复用 resource 类（`last_resource_*`），因此 rollback 走现有的“文件 revision 守卫 + 原子写回原字节”路径，不碰内存场景；文件自保存后被外部修改时拒绝回滚、不覆盖。
+- **MCP**：新增操作与 diff 契约、preview 分支；`readFileRevisionSnapshot` 增加 `scene.save`（Phase 51 的整理让这里只改一处）；保存进入已应用计划栈，`list_applied_plans` 可见。
+- **测试**：单元测试覆盖预览守卫、非当前场景/非 `.tscn`/越界路径拒绝、文件被外部修改时拒绝回滚、正常回滚。runtime smoke 新增阶段：创建节点 → 保存后文件含该节点 → 非当前场景被拒 → 外部修改阻止回滚且不被覆盖 → 回滚后字节与原文件完全一致、内存节点仍在 → 回滚节点回到基线 revision。
+- **发布**：合并后发布 `1.6.0`（包含 `list_applied_plans`、package smoke 修复与 `scene.save`），流程同 1.5.0，`npm publish` 时停下等用户 OTP。
+- **保留边界**：只保存当前打开的场景；`EditorInterface.save_scene()` 由 Godot 执行保存，图形界面编辑器在回滚写回文件后可能提示“文件已在磁盘上更改”；不提供“另存为”或保存其他场景。

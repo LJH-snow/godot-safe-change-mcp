@@ -1509,6 +1509,12 @@ func _validate_change_request(request_body: Dictionary) -> Dictionary:
             return _failure("VALIDATION_FAILED", "scene.detach_script contains unsupported or missing fields.")
         if not _is_safe_node_path(String(operation["nodePath"])):
             return _failure("UNSAFE_OPERATION", "Only safe scene node paths can have scripts detached.")
+    elif kind == "scene.save":
+        if not _has_exact_keys(operation, ["kind", "scenePath"]):
+            return _failure("VALIDATION_FAILED", "scene.save contains unsupported or missing fields.")
+        var save_path := String(operation["scenePath"])
+        if not _is_safe_resource_path(save_path) or save_path.get_extension().to_lower() != "tscn":
+            return _failure("UNSAFE_OPERATION", "Only the current project-relative .tscn scene can be saved.")
     elif kind == "resource.replace_reference":
         if not _has_exact_keys(operation, ["kind", "resourcePath", "from", "to"]):
             return _failure("VALIDATION_FAILED", "resource.replace_reference contains unsupported or missing fields.")
@@ -1815,6 +1821,8 @@ func _dispatch_apply_change(body: Variant) -> Dictionary:
         return _apply_set_unique_name(request_body, scene_root, scene_path)
     if String(operation.get("kind", "")) == "resource.replace_reference":
         return _apply_resource_change(request_body, scene_root, scene_path)
+    if String(operation.get("kind", "")) == "scene.save":
+        return _apply_scene_save(request_body, scene_root, scene_path)
     if String(operation.get("kind", "")) in ["project.input_action.add_key", "project.input_action.remove_key", "project.input_action.replace_key"]:
         return _apply_input_action_change(request_body, scene_root, scene_path)
     if String(operation.get("kind", "")) in ["project.autoload.add", "project.autoload.remove"]:
@@ -1994,6 +2002,55 @@ func _apply_resource_change(request_body: Dictionary, scene_root: Node, scene_pa
         "fileRevision": file_revision,
         "operationCount": 1,
         "undoLabel": "Godot Safe Change: Replace resource reference",
+    })
+
+# Saves the edited scene to its own .tscn. The original bytes are kept so the
+# save rolls back like a resource file change (byte restore behind a file
+# revision guard); the in-memory scene is never touched.
+func _apply_scene_save(request_body: Dictionary, scene_root: Node, scene_path: String) -> Dictionary:
+    var operation: Dictionary = request_body["operations"][0]
+    var requested_path := String(operation.get("scenePath", ""))
+    if scene_path == "" or requested_path != scene_path:
+        return _failure(
+            "VALIDATION_FAILED",
+            "scene.save only saves the scene that is currently open in the editor.",
+            400,
+            {"scenePath": requested_path, "currentScenePath": scene_path},
+        )
+    var snapshot_result := _read_resource_snapshot(scene_path)
+    if snapshot_result.is_empty() or not snapshot_result.get("ok", false):
+        return snapshot_result
+    var snapshot: Dictionary = snapshot_result["snapshot"]
+    var original_content := String(snapshot["content"])
+    var expected_file_revision := String(request_body.get("expectedFileRevision", ""))
+    if expected_file_revision == "" or expected_file_revision != String(snapshot["revision"]):
+        return _failure("REVISION_CONFLICT", "The scene file changed on disk after preview.", 409)
+
+    var plan_id := String(request_body.get("planId", ""))
+    var save_error := EditorInterface.save_scene()
+    var saved_result := _read_resource_snapshot(scene_path)
+    if save_error != OK or saved_result.is_empty() or not saved_result.get("ok", false):
+        if not saved_result.is_empty() and saved_result.get("ok", false) and String(saved_result["snapshot"]["revision"]) != String(snapshot["revision"]):
+            _atomic_replace_script(scene_path, original_content, plan_id + "-save-failed")
+        return _failure("OPERATION_REJECTED", "Godot could not save the current scene.", 409, {"error": save_error, "scenePath": scene_path})
+
+    var file_revision := String(saved_result["snapshot"]["revision"])
+    _clear_scene_action_state()
+    _clear_file_action_state()
+    last_applied_plan_id = plan_id
+    last_applied_revision = _current_revision(scene_root, scene_path)
+    last_applied_kind = "resource"
+    last_resource_path = scene_path
+    last_resource_original_content = original_content
+    last_resource_applied_revision = file_revision
+    return _success("report", {
+        "schemaVersion": "0.2",
+        "planId": plan_id,
+        "status": "applied",
+        "revision": last_applied_revision,
+        "fileRevision": file_revision,
+        "operationCount": 1,
+        "undoLabel": "Godot Safe Change: Save scene",
     })
 
 func _apply_input_action_change(request_body: Dictionary, scene_root: Node, scene_path: String) -> Dictionary:

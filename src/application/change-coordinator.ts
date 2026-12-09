@@ -845,6 +845,24 @@ export class ChangeCoordinator {
         nodePath: operation.nodePath,
         scriptPath: parsedScriptPath.data,
       };
+    } else if (operation.kind === "scene.save") {
+      if (operation.scenePath !== scenePath) {
+        throw new DomainError(
+          ERROR_CODES.VALIDATION_FAILED,
+          "scene.save only saves the scene that is currently open in the editor.",
+          { scenePath: operation.scenePath, currentScenePath: scenePath },
+        );
+      }
+      const snapshot = await this.bridge.readResource(projectRoot, operation.scenePath);
+      expectedFileRevision = snapshot.revision;
+      diff = {
+        kind: "scene.save" as const,
+        target: operation.scenePath,
+        summary:
+          "Save the editor's current in-memory state of " +
+          operation.scenePath +
+          " to disk, replacing the file's current content",
+      };
     } else if (operation.kind === "resource.replace_reference") {
       const snapshot = await this.bridge.readResource(projectRoot, operation.resourcePath);
       const matchCount = snapshot.content.split(operation.from).length - 1;
@@ -1683,6 +1701,7 @@ export class ChangeCoordinator {
       case "resource.replace_reference":
         return this.bridge.readResource(projectRoot, operation.resourcePath);
       case "scene.instantiate_scene":
+      case "scene.save":
         return this.bridge.readResource(projectRoot, operation.scenePath);
       case "project.autoload.add":
       case "project.autoload.remove":
