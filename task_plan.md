@@ -571,14 +571,22 @@
 
 ## Phase 52 — 受限场景保存 scene.save
 
-状态：in_progress
+状态：complete
 
 - [x] 用户同意新增 `scene.save` 写操作类型（2026-12-09）；执行计划第 8 节记录范围与边界。
 - [x] 契约：`{ kind: "scene.save", scenePath }`（项目内 `.tscn`，必须等于当前打开的场景），diff `scene.save`；preview 以场景 revision 与 `.tscn` 文件 revision 为守卫；`readFileRevisionSnapshot` 增加 `scene.save`。
 - [x] 插件：校验字段与路径，apply 保留原始字节后调用 `EditorInterface.save_scene()`，失败且文件变化时恢复原字节；应用状态复用 resource 类，rollback 走现有“文件 revision 守卫 + 原子写回原字节”路径，不碰内存场景，外部修改时拒绝且不覆盖。
 - [x] 测试：vertical-link 新增 3 项（预览守卫；非当前场景、非 `.tscn`、越界路径拒绝；外部修改阻止回滚、正常回滚）；172 项测试通过。runtime smoke 新增 scene save 阶段（保存后文件含新节点、非当前场景被拒、外部修改阻止回滚且保留、回滚后字节完全一致且内存节点仍在、回滚节点回到基线 revision）；本机 Godot 4.7.2 全量 smoke 通过。
 - [x] 文档：README 三语（能力表与计划栈段落）、`godot-plugin/README.md`、`tests/README.md`、`SKILL.md`、能力资源 writePolicy、CHANGELOG Unreleased。
-- [ ] feature branch 四项 required checks 通过后以 merge commit 合入 protected `main`，随后发布 1.6.0。
+- [x] feature branch PR #72 CI run `48342233690` 四项 required checks 全部通过（scene save 阶段在 Godot 4.5.1 与 4.7.2 上均通过），并以 merge commit `4e49b60d2709f522103797c46b2673fa87741f78` 合入 protected `main`；随 1.6.0 发布（Phase 53）。
+
+## Phase 53 — v1.6.0 发布
+
+状态：in_progress
+
+- [x] `npm version 1.6.0 --no-git-tag-version`，`plugin.cfg` 同步为 `1.6.0`；CHANGELOG 把 `scene.save`（Phase 52）、`list_applied_plans`（Phase 50）从 Unreleased 移入 `1.6.0 - 2026-12-09`，并补 package smoke 修复（Phase 49）条目。
+- [ ] 沿用 v1.5.0 流程：release head 提交 provisional `docs/releases/v1.6.0.json`，发布 PR 四项 required checks 通过后合入 protected `main`，tag `v1.6.0` 指向 release head 并创建 GitHub Release，manifest 定稿 PR 指向发布 PR 的全绿 run。
+- [ ] 用户在同步后的 `main` 上完成 npm OTP 发布，核验 registry `latest = 1.6.0` 与 shasum，FAQ 安装版本同步为 `1.6.0`，证据 PR 写回。
 
 ## 完成定义
 

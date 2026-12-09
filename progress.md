@@ -564,3 +564,4 @@
 - 实现复用插件 resource 类的字节恢复路径与 MCP 的 `readFileRevisionSnapshot`（Phase 51 整理后只需改一处）。
 - 真实 Godot 4.7.2 实测：保存后的 `.tscn` 节点行带 `unique_id` 属性，smoke 断言按节点名与类型匹配；回滚后文件与原始字节完全一致，headless 编辑器未因磁盘写回而重载场景。
 - 本地验证：172 项测试（新增 3 项）、typecheck、build、package smoke、release:check、`git diff --check`；本机 Godot 4.7.2 全量 smoke 通过。
+- PR #72 CI run `48342233690` 四项 required checks 全部通过（scene save 阶段在两个 Godot 版本上均通过），并以 merge commit `4e49b60` 合入 protected `main`。

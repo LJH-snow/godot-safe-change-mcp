@@ -4,8 +4,13 @@ All notable changes to Godot Safe Change MCP will be documented here.
 
 ## Unreleased
 
+- Nothing yet.
+
+## 1.6.0 - 2026-12-09
+
 - Added the bounded scene.save operation: it saves the scene that is currently open in the editor to its own .tscn through the usual preview, confirmation, and apply, guarded by the scene revision and the .tscn file revision. The original bytes are kept, so rolling the save back restores them exactly (only while the file is unchanged since the save; an external edit is never overwritten), and the in-memory scene is not touched. Until now scene edits lived only in the editor's memory and were lost unless the user saved manually.
 - Added the read-only list_applied_plans tool: it lists the project's applied change plans oldest first with each plan's reason, operation kind, applied revision and editor session, whether that editor session has ended, and whether rollback is available now with a blockedReason (not_latest, editor_session_ended, or editor_unavailable). It answers while the editor is offline and never takes the project lease.
+- The local package smoke no longer fails silently under npm run -s: the nested npm pack and install ignore the npm_config_* settings the outer npm run exports (such as allow-scripts from a global npmrc and the silent log level).
 
 ## 1.5.0 - 2026-12-09
 
