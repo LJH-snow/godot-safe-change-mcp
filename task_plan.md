@@ -507,12 +507,12 @@
 
 ## Phase 45 — v1.4.0 发布与版本号对齐
 
-状态：in_progress
+状态：complete
 
 - [x] MCP server 版本改为从 `package.json` 导入（构建时内联），不再报写死的 `1.0.0`；`godot-plugin/plugin.cfg` 版本从 `0.1.0` 对齐为 `1.4.0`；新增 `tests/version-consistency.test.ts` 保证 package.json、package-lock.json、plugin.cfg 三处版本一致且入口不再含版本字面量。
 - [x] `npm version 1.4.0 --no-git-tag-version`；CHANGELOG 把 Phase 41–44 条目从 Unreleased 移入 `1.4.0 - 2026-12-09`，补版本对齐条目。
-- [ ] 沿用 v1.3.0 流程：release head 推送后提交 provisional `docs/releases/v1.4.0.json`，发布 PR 四项 required checks 通过后合入 protected `main`，tag `v1.4.0` 指向 release head 并创建 GitHub Release。
-- [ ] 用户完成 npm OTP 发布后核验 registry `latest = 1.4.0` 与 shasum，FAQ 安装版本同步为 `1.4.0`，并以证据 PR 定稿 manifest 与发布记录。
+- [x] 发布 PR #58（release head `96cebfdf9b08ca8c545e23ceeaba13eecac50cd5` + provisional manifest）CI run `48306935269` 四项 required checks 全部通过，以 merge commit `66d08b72e6e46b3aaba220c3b93ed3979e9fe300` 合入 protected `main`；tag `v1.4.0` 指向 release head，GitHub Release 已创建；manifest 定稿 PR #59（merge commit `2375351`）把 `ciRunUrl` 指向 run `48306935269`。
+- [x] 用户完成 npm OTP 发布：`+ godot-safe-change-mcp@1.4.0`，`prepublishOnly` 门禁（typecheck、159 项测试、package smoke、release check）在发布过程中通过；registry `latest = 1.4.0`，shasum `a54fc6f9b8015a26d948f369069cec0379334c78`，16 个文件；registry `gitHead` 为 manifest 分支 `cf84327`，与 release head 仅差不进包的 `docs/` 文件。FAQ 安装版本同步为 `1.4.0`。
 
 ## 完成定义
 

@@ -43,12 +43,12 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 - `artifacts/`（未跟踪的用户目录），以及任何不在本阶段范围内的未提交改动。
 - 已发布的 `docs/releases/v1.*.json` 历史 manifest。
 
-## 2. Phase 0：收尾
+## 2. Phase 0：收尾 ✅ `89ca063`（#56）/ `e7bb552`（#57）
 
 - 合并 PR #56（FAQ 安装版本改为 1.3.0）：它的 CI run `48288038218` 四项已通过，合并后无需单独写证据。
 - 把本文件以 `docs/execution-plan` 分支单独提 PR，CI 通过后合并。后续每个阶段完成时，在本文件对应小节标题后追加 `✅ <merge commit>`。
 
-## 3. Phase 45：发布 v1.4.0
+## 3. Phase 45：发布 v1.4.0 ✅ `66d08b7`（#58，tag `v1.4.0`，npm `1.4.0`）
 
 **目标**：把 Phase 41–44（跨编辑器变更锁、诊断修复闭环、已应用计划栈与 accept、计划持久化）发布到 npm，并修正版本号漂移。
 

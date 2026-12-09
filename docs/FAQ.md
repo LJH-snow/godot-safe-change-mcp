@@ -62,10 +62,10 @@ The GitHub workflow runs the same fixture on Godot 4.5.1 and 4.7.2 with a virtua
 
 ## How do I install the published package?
 
-The npm package is available at version 1.3.0:
+The npm package is available at version 1.4.0:
 
 ~~~bash
-npm install -g godot-safe-change-mcp@1.3.0
+npm install -g godot-safe-change-mcp@1.4.0
 godot-safe-change-mcp
 ~~~
 
