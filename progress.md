@@ -504,3 +504,11 @@
 - 本地验证：157 项测试、typecheck、build；本机 Godot 4.7.2 全量 runtime smoke（含两个新阶段）通过。
 - 保留边界：rollback 仍需同一编辑器会话；计划文件不自动清理；不构成完整安全审计。
 - PR #54 CI run `48185080617` 四项 required checks 全部通过（含本地未跑的 Godot 4.5.1 runtime），并以 merge commit `7f1023f77c0be8f28bb17d898a7f4813a3e1f305` 合入 protected `main`；本地 `main` 已同步。
+
+## 2026-12-09 v1.4.0 发布
+
+- 按 `docs/EXECUTION_PLAN.md` 自主执行：Phase 0 合并 #56（FAQ 1.3.0，merge commit `89ca063`）与 #57（执行计划，merge commit `e7bb552`）。
+- 发布 PR #58：server 版本改为从 `package.json` 导入、`plugin.cfg` 对齐 1.4.0、新增版本一致性测试，CHANGELOG 日期化；CI run `48306935269` 四项全绿，merge commit `66d08b7`。tag `v1.4.0` → release head `96cebfd`；GitHub Release：https://github.com/LJH-snow/godot-safe-change-mcp/releases/tag/v1.4.0。manifest 定稿 PR #59（merge commit `2375351`）。
+- 直接对 release head dispatch 的 run `48306712882` 因 manifest 尚未存在而在 check job 失败（与 v1.3.0 的 provisional 流程一致），最终 manifest 指向 #58 的全绿 run。
+- 用户完成 npm OTP 发布；registry `latest = 1.4.0`，shasum `a54fc6f9b8015a26d948f369069cec0379334c78`，16 个文件；`gitHead` 为 `cf84327`（仅多不进包的 docs 文件）。FAQ 安装版本更新为 1.4.0。
+- 本机注意：Node 26 下 `npm run package:check` 的嵌套 `npm install` 偶发静默失败，直接 `node scripts/package-smoke.mjs` 与发布时的 `prepublishOnly` 均通过；CI 包边界 job 为准。
