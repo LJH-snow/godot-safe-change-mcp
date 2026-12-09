@@ -535,6 +535,14 @@
 - [x] 测试：applied-plan-stack 新增 2 项（重启后 `EDITOR_SESSION_ENDED` 且不调用插件 rollback、accept 仍定稿、新会话正常 apply/rollback；无会话 id 的旧插件路径不发送字段）；167 项测试通过。runtime smoke 新增重启阶段：真实停止并重启 fixture 编辑器，验证会话 id 变化、未保存的场景修改消失、MCP rollback 返回 `EDITOR_SESSION_ENDED`、直连插件 rollback 返回 409 且 revision 不变、accept 成功；本机 Godot 4.7.2 全量 smoke 通过。
 - [x] feature branch PR #63 CI run `48321421971` 四项 required checks（check、npm package boundary、Godot 4.5.1 runtime、Godot 4.7.2 runtime）全部通过——重启阶段在两个 Godot 版本上均通过——并以 merge commit `a337c7ba5f51796b3bb880cd9d70c871f0068617` 合入 protected `main`。方案 A、B 未实施，留待后续决策。
 
+## Phase 48 — v1.5.0 发布
+
+状态：in_progress
+
+- [x] `npm version 1.5.0 --no-git-tag-version`，`plugin.cfg` 同步为 `1.5.0`；CHANGELOG 把计划保留清理（Phase 46）与 `EDITOR_SESSION_ENDED`（Phase 47 方案 D）从 Unreleased 移入 `1.5.0 - 2026-12-09`。
+- [ ] 沿用 v1.4.0 流程：release head 推送后提交 provisional `docs/releases/v1.5.0.json`，发布 PR 四项 required checks 通过后合入 protected `main`，tag `v1.5.0` 指向 release head 并创建 GitHub Release，manifest 定稿 PR 指向发布 PR 的全绿 run。
+- [ ] 用户在同步后的 `main` 上完成 npm OTP 发布，核验 registry `latest = 1.5.0` 与 shasum，FAQ 安装版本同步为 `1.5.0`，证据 PR 写回。
+
 ## 完成定义
 
 只有在验收标准全部满足、自动化检查通过，并且真实或 fixture Godot 链路有可复现证据后，才将所有阶段标记为 `complete`。
