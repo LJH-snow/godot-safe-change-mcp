@@ -135,6 +135,9 @@ For a write, keep the states separate:
 4. Call <code>apply_scene_change</code>; the plugin performs the real UndoRedo action.
 5. Run the scene or verify scene state and diagnostics.
 6. Call <code>rollback_scene_change</code> only while the revision and history guards remain valid.
+7. Once the change is verified, call <code>accept_scene_change</code> to finalize it.
+
+Applied plans stack, so a multi-step change (create a node, then set its properties, then attach a script) can be applied plan by plan without rolling back earlier steps. Rollback is last-in, first-out: only the latest applied plan can be undone, and older plans become rollbackable again as newer ones are rolled back. <code>accept_scene_change</code> finalizes a plan together with every older applied plan and releases their editor rollback state; newer plans stay rollbackable. At most 20 plans can be applied and not yet accepted per project. Plans and the applied stack persist in the MCP state directory (<code>GODOT_SAFE_CHANGE_STATE_DIR</code>, default <code>~/.godot-safe-change-mcp</code>), so confirmed and applied plans survive an MCP server restart; rollback still requires the same editor session, because Godot UndoRedo history lives in the editor.
 
 ## Workflow
 
@@ -164,6 +167,7 @@ flowchart LR
 | Files and settings | resource references, input actions, script ranges, autoload registration, <code>project.setting.set</code> | File or project-settings revision guards, full-byte revisions, independent disk readback, atomic writes, byte-preserving recovery, and guarded rollback. |
 | Runtime evidence | <code>run_current_scene</code>, <code>run_scene</code> | Run IDs, terminal state, output, warnings, errors, source, line, and NodePath evidence. |
 | Multi-step work | create/get/advance/pause/resume/cancel | Scene/resource/script verification steps, diagnostics repair preview, and step-level operation IDs. |
+| Change stack | <code>accept_scene_change</code>, <code>rollback_scene_change</code> | Up to 20 stacked applied plans per project, last-in-first-out rollback, accept to finalize, and plan persistence across MCP restarts. |
 | Recovery | task leases, <code>task_status</code>, <code>task_timeline</code> | Heartbeats, TTL takeover, owner visibility, and auditable recovery events. |
 
 ## Safety model

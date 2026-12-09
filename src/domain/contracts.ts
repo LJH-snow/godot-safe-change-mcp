@@ -355,6 +355,37 @@ export const rollbackReportSchema = z.object({
 
 export type RollbackReport = z.infer<typeof rollbackReportSchema>;
 
+export interface AcceptRequest {
+  planId: string;
+}
+
+export const bridgeAcceptReportSchema = z.object({
+  schemaVersion: z.literal("0.2"),
+  planId: z.string().min(1),
+  status: z.literal("accepted"),
+  releasedPlanIds: z.array(z.string().min(1)),
+  remainingPlanIds: z.array(z.string().min(1)),
+});
+
+export type BridgeAcceptReport = z.infer<typeof bridgeAcceptReportSchema>;
+
+export const acceptReportSchema = z.object({
+  schemaVersion: z.literal("0.2"),
+  planId: z.string().min(1),
+  status: z.literal("accepted"),
+  acceptedPlanIds: z
+    .array(z.string().min(1))
+    .describe("The accepted plan and every older applied plan, oldest first; none of them can be rolled back anymore."),
+  remainingAppliedPlanIds: z
+    .array(z.string().min(1))
+    .describe("Newer applied plans that remain rollbackable, oldest first."),
+  editorReleasedPlanIds: z
+    .array(z.string().min(1))
+    .describe("Plans whose rollback state the connected editor released; empty when the editor no longer tracked them."),
+});
+
+export type AcceptReport = z.infer<typeof acceptReportSchema>;
+
 export const runCurrentSceneInputSchema = z.object({
   projectRoot: z.string().min(1),
   timeoutMs: z.number().int().min(100).max(30000).optional(),
@@ -387,7 +418,7 @@ export const runDiagnosticsSchema = z.object({
 
 export type RunDiagnostics = z.infer<typeof runDiagnosticsSchema>;
 
-export const operationKindSchema = z.enum(["preview", "confirm", "apply", "rollback", "run"]);
+export const operationKindSchema = z.enum(["preview", "confirm", "apply", "rollback", "accept", "run"]);
 export const operationStatusSchema = z.enum(["running", "succeeded", "failed"]);
 
 export const operationAuditEntrySchema = z.object({

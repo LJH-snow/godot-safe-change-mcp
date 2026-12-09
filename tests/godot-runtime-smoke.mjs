@@ -240,6 +240,32 @@ async function assertDirectInputKeyReplacementRejected(actionName, fromPhysicalK
   assert.deepEqual(after.body.snapshot, before.body.snapshot);
 }
 
+async function previewConfirmApply(projectRoot, reason, operation) {
+  const plan = structured(await request("tools/call", {
+    name: "preview_scene_change",
+    arguments: { projectRoot, reason, operation },
+  }));
+  structured(await request("tools/call", {
+    name: "confirm_scene_change",
+    arguments: { projectRoot, planId: plan.planId, expectedRevision: plan.expectedRevision },
+  }));
+  const applied = structured(await request("tools/call", {
+    name: "apply_scene_change",
+    arguments: { projectRoot, planId: plan.planId },
+  }));
+  assert.equal(applied.status, "applied");
+  return { plan, applied };
+}
+
+async function rollbackPlan(projectRoot, planId) {
+  const rollback = structured(await request("tools/call", {
+    name: "rollback_scene_change",
+    arguments: { projectRoot, planId },
+  }));
+  assert.equal(rollback.status, "rolled_back");
+  return rollback;
+}
+
 async function roundTripSceneProperty(projectRoot, nodePath, property, value) {
   const beforeContext = await readEditorContext(projectRoot);
   const beforeNode = sceneNode(beforeContext, nodePath);
@@ -2370,6 +2396,85 @@ try {
   assert.equal(scriptRollback.status, "rolled_back");
   assert.equal(await readFile(scriptPath, "utf8"), originalScript);
   stage("script rollback complete");
+
+  stage("exercise applied plan stack and accept");
+  const stackBaseContext = await readEditorContext(fixtureRoot);
+  const stackCreate = await previewConfirmApply(fixtureRoot, "Stack: create a node.", {
+    kind: "scene.create_node", parentPath: ".", nodeName: "CiStacked", nodeType: "Node2D",
+  });
+  const stackMove = await previewConfirmApply(fixtureRoot, "Stack: move the node created by the previous plan.", {
+    kind: "scene.set_property", nodePath: "CiStacked", property: "position", value: { x: 32, y: 16 },
+  });
+  const stackScript = await previewConfirmApply(fixtureRoot, "Stack: edit a script on top of scene changes.", {
+    kind: "script.replace_range", scriptPath: "res://diagnostic_scene.gd", startLine: 2, endLine: 2, replacement: "# ci-stack\n",
+  });
+  const stackedContext = await readEditorContext(fixtureRoot);
+  assertValueClose(sceneNode(stackedContext, "CiStacked")?.properties.position, { x: 32, y: 16 }, "CiStacked.position");
+  assert.match(await readFile(scriptPath, "utf8"), /# ci-stack/);
+  await expectToolError("rollback_scene_change", {
+    projectRoot: fixtureRoot,
+    planId: stackCreate.plan.planId,
+  }, /OPERATION_REJECTED[\s\S]*latestAppliedPlanId/);
+  const outOfOrderDirectRollback = await bridgeRequest("/v1/changes/rollback", {
+    projectRoot: stackedContext.projectRoot,
+    planId: stackCreate.plan.planId,
+    expectedRevision: stackCreate.applied.revision,
+  });
+  assert.equal(outOfOrderDirectRollback.body.error.code, "PLAN_NOT_APPLIED");
+  assert.equal((await readEditorContext(fixtureRoot)).revision, stackedContext.revision);
+  await rollbackPlan(fixtureRoot, stackScript.plan.planId);
+  assert.equal(await readFile(scriptPath, "utf8"), originalScript);
+  await rollbackPlan(fixtureRoot, stackMove.plan.planId);
+  assertValueClose(
+    sceneNode(await readEditorContext(fixtureRoot), "CiStacked")?.properties.position,
+    { x: 0, y: 0 },
+    "CiStacked.position restored",
+  );
+  await rollbackPlan(fixtureRoot, stackCreate.plan.planId);
+  const unstackedContext = await readEditorContext(fixtureRoot);
+  assert.equal(sceneNode(unstackedContext, "CiStacked"), undefined);
+  assert.equal(unstackedContext.revision, stackBaseContext.revision);
+  stage("applied plan stack last-in first-out rollback complete");
+
+  const acceptCreate = await previewConfirmApply(fixtureRoot, "Accept: create a node to keep.", {
+    kind: "scene.create_node", parentPath: ".", nodeName: "CiAccepted", nodeType: "Node2D",
+  });
+  const acceptMove = await previewConfirmApply(fixtureRoot, "Accept: move it in a newer plan.", {
+    kind: "scene.set_property", nodePath: "CiAccepted", property: "position", value: { x: 8, y: 4 },
+  });
+  const acceptReport = structured(await request("tools/call", {
+    name: "accept_scene_change",
+    arguments: { projectRoot: fixtureRoot, planId: acceptCreate.plan.planId },
+  }));
+  assert.equal(acceptReport.status, "accepted");
+  assert.deepEqual(acceptReport.acceptedPlanIds, [acceptCreate.plan.planId]);
+  assert.deepEqual(acceptReport.remainingAppliedPlanIds, [acceptMove.plan.planId]);
+  assert.deepEqual(acceptReport.editorReleasedPlanIds, [acceptCreate.plan.planId]);
+  await rollbackPlan(fixtureRoot, acceptMove.plan.planId);
+  await expectToolError("rollback_scene_change", {
+    projectRoot: fixtureRoot,
+    planId: acceptCreate.plan.planId,
+  }, /OPERATION_REJECTED[\s\S]*accepted/);
+  const acceptedContext = await readEditorContext(fixtureRoot);
+  assert.ok(sceneNode(acceptedContext, "CiAccepted"), "the accepted node stays in the scene");
+  const directAcceptedRollback = await bridgeRequest("/v1/changes/rollback", {
+    projectRoot: acceptedContext.projectRoot,
+    planId: acceptCreate.plan.planId,
+    expectedRevision: acceptedContext.revision,
+  });
+  assert.equal(directAcceptedRollback.body.error.code, "PLAN_NOT_APPLIED");
+  assert.ok(sceneNode(await readEditorContext(fixtureRoot), "CiAccepted"));
+
+  const acceptCleanup = await previewConfirmApply(fixtureRoot, "Accept: remove the kept node again.", {
+    kind: "scene.delete_node", nodePath: "CiAccepted",
+  });
+  const cleanupAccept = structured(await request("tools/call", {
+    name: "accept_scene_change",
+    arguments: { projectRoot: fixtureRoot, planId: acceptCleanup.plan.planId },
+  }));
+  assert.deepEqual(cleanupAccept.remainingAppliedPlanIds, []);
+  assert.equal((await readEditorContext(fixtureRoot)).revision, stackBaseContext.revision);
+  stage("applied plan stack accept complete");
 
   const taskPlan = structured(await request("tools/call", {
     name: "preview_scene_change",

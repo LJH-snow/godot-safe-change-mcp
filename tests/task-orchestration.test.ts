@@ -147,6 +147,19 @@ class FakeGodotBridge implements GodotBridge {
     };
   }
 
+  accepted: string[] = [];
+
+  async acceptChange(_projectRoot: string, request: { planId: string }) {
+    this.accepted.push(request.planId);
+    return {
+      schemaVersion: "0.2" as const,
+      planId: request.planId,
+      status: "accepted" as const,
+      releasedPlanIds: [request.planId],
+      remainingPlanIds: [],
+    };
+  }
+
   async rollbackChange(_projectRoot: string, request: RollbackRequest): Promise<RollbackReport> {
     this.rolledBack.push(request);
     this.context = createContext(this.projectRoot, "revision-3");

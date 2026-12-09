@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
   autoloadSnapshotSchema,
+  bridgeAcceptReportSchema,
+  type AcceptRequest,
+  type BridgeAcceptReport,
   changeReportSchema,
   editorContextSchema,
   projectSettingSnapshotSchema,
@@ -86,6 +89,20 @@ export class HttpGodotBridge implements GodotBridge {
       .safeParse(payload);
     if (!parsed.success) {
       throw this.protocolError("The bridge returned an invalid rollback report.", parsed.error);
+    }
+    return parsed.data.report;
+  }
+
+  async acceptChange(projectRoot: string, request: AcceptRequest): Promise<BridgeAcceptReport> {
+    const payload = await this.post("/v1/changes/accept", {
+      projectRoot,
+      ...request,
+    });
+    const parsed = z
+      .object({ ok: z.literal(true), report: bridgeAcceptReportSchema })
+      .safeParse(payload);
+    if (!parsed.success) {
+      throw this.protocolError("The bridge returned an invalid accept report.", parsed.error);
     }
     return parsed.data.report;
   }

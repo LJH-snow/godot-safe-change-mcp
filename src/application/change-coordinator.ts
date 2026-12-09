@@ -13,6 +13,7 @@ import {
   type PreviewSceneChangeInput,
 } from "../domain/change-contracts.js";
 import type {
+  AcceptReport,
   ChangeReport,
   DiagnosticEntry,
   EditorContext,
@@ -41,8 +42,15 @@ import {
   InMemoryProjectLeaseStore,
   type ProjectLeaseStore,
 } from "../infrastructure/project-lease-store.js";
+import {
+  InMemoryChangePlanStore,
+  isSafePlanId,
+  type ChangePlanStore,
+  type StoredPlan,
+} from "../infrastructure/change-plan-store.js";
 
-type PlanState = "preview" | "confirmed" | "applied" | "rolled_back";
+/** Upper bound on applied-but-not-accepted plans per project; matches the plugin. */
+export const MAX_APPLIED_PLANS = 20;
 
 function projectSettingDefaultValue(settingKey: string): string | number | null {
   if (settingKey === "application/run/main_scene") {
@@ -57,14 +65,6 @@ function projectSettingDefaultValue(settingKey: string): string | number | null 
   return null;
 }
 
-interface StoredPlan {
-  plan: ChangePlan;
-  state: PlanState;
-  appliedRevision?: string;
-  appliedFileRevision?: string;
-  recoveryRequired?: boolean;
-}
-
 export interface ConfirmedChange {
   planId: string;
   status: "confirmed";
@@ -77,14 +77,13 @@ export interface RunCurrentSceneInput {
 }
 
 export class ChangeCoordinator {
-  private readonly plans = new Map<string, StoredPlan>();
-  private readonly appliedPlanByProject = new Map<string, string>();
   private readonly auditLog: OperationAuditEntry[] = [];
 
   constructor(
     private readonly bridge: GodotBridge,
     private readonly auditStore: OperationAuditStore = new InMemoryOperationAuditStore(),
     private readonly leaseStore: ProjectLeaseStore = new InMemoryProjectLeaseStore(),
+    private readonly planStore: ChangePlanStore = new InMemoryChangePlanStore(),
   ) {}
 
   getProjectLeaseStore(): ProjectLeaseStore {
@@ -135,7 +134,7 @@ export class ChangeCoordinator {
     const basePlanId = createHash("sha256").update(fingerprint).digest("hex").slice(0, 20);
     let planId = basePlanId;
     let collision = 1;
-    while (this.plans.has(planId)) {
+    while ((await this.planStore.load(projectRoot, planId)) !== null) {
       planId = basePlanId + "-" + collision;
       collision += 1;
     }
@@ -1036,7 +1035,7 @@ export class ChangeCoordinator {
       diff: [diff],
     });
 
-    this.plans.set(planId, { plan, state: "preview" });
+    await this.planStore.save(projectRoot, { plan, state: "preview" });
     return plan;
   }
 
@@ -1050,7 +1049,7 @@ export class ChangeCoordinator {
     const parsedInput = confirmChangeInputSchema.parse(input);
     const storedPlan = await this.requirePlan(parsedInput.planId, parsedInput.projectRoot);
 
-    if (storedPlan.state === "applied") {
+    if (storedPlan.state === "applied" || storedPlan.state === "accepted") {
       throw new DomainError(
         ERROR_CODES.PLAN_ALREADY_APPLIED,
         "The change plan has already been applied.",
@@ -1079,6 +1078,7 @@ export class ChangeCoordinator {
 
     await this.assertPlanRevision(storedPlan.plan);
     storedPlan.state = "confirmed";
+    await this.planStore.save(storedPlan.plan.projectRoot, storedPlan);
     return {
       planId: storedPlan.plan.planId,
       status: "confirmed",
@@ -1102,7 +1102,7 @@ export class ChangeCoordinator {
   private async applyChangeCore(parsedInput: ApplyChangeInput): Promise<ChangeReport> {
     const storedPlan = await this.requirePlan(parsedInput.planId, parsedInput.projectRoot);
 
-    if (storedPlan.state === "applied") {
+    if (storedPlan.state === "applied" || storedPlan.state === "accepted") {
       throw new DomainError(
         ERROR_CODES.PLAN_ALREADY_APPLIED,
         "The change plan has already been applied.",
@@ -1118,18 +1118,30 @@ export class ChangeCoordinator {
       );
     }
 
-    const appliedPlanId = this.appliedPlanByProject.get(storedPlan.plan.projectRoot);
-    if (appliedPlanId !== undefined && appliedPlanId !== storedPlan.plan.planId) {
+    const projectRoot = storedPlan.plan.projectRoot;
+    const appliedStack = await this.planStore.readAppliedStack(projectRoot);
+    const latestPlanId = appliedStack.at(-1);
+    if (latestPlanId !== undefined) {
+      const latestPlan = await this.planStore.load(projectRoot, latestPlanId);
+      if (latestPlan?.recoveryRequired === true) {
+        throw new DomainError(
+          ERROR_CODES.PROJECT_BUSY,
+          "The latest applied plan still requires recovery; roll it back before applying another plan.",
+          { planId: latestPlanId, recoveryRequired: true },
+        );
+      }
+    }
+    if (appliedStack.length >= MAX_APPLIED_PLANS) {
       throw new DomainError(
-        ERROR_CODES.PLAN_ALREADY_APPLIED,
-        "Another change plan is already applied for this project; roll it back before applying a new plan.",
-        { planId: appliedPlanId },
+        ERROR_CODES.OPERATION_REJECTED,
+        "Too many applied plans are still rollbackable; accept or roll back earlier plans before applying another.",
+        { appliedPlanCount: appliedStack.length, maxAppliedPlans: MAX_APPLIED_PLANS },
       );
     }
 
     await this.assertPlanRevision(storedPlan.plan);
     try {
-      const report = await this.bridge.applyChange(storedPlan.plan.projectRoot, {
+      const report = await this.bridge.applyChange(projectRoot, {
         planId: storedPlan.plan.planId,
         expectedRevision: storedPlan.plan.expectedRevision,
         expectedFileRevision: storedPlan.plan.expectedFileRevision ?? undefined,
@@ -1139,11 +1151,12 @@ export class ChangeCoordinator {
       storedPlan.recoveryRequired = false;
       storedPlan.appliedRevision = report.revision;
       storedPlan.appliedFileRevision = report.fileRevision;
-      this.appliedPlanByProject.set(storedPlan.plan.projectRoot, storedPlan.plan.planId);
+      await this.planStore.save(projectRoot, storedPlan);
+      await this.planStore.writeAppliedStack(projectRoot, [...appliedStack, storedPlan.plan.planId]);
       return report;
     } catch (error) {
       if (storedPlan.plan.operations[0]?.kind === "project.setting.set") {
-        this.rememberProjectSettingRecovery(storedPlan, error);
+        await this.rememberProjectSettingRecovery(storedPlan, error);
       }
       throw error;
     }
@@ -1173,11 +1186,29 @@ export class ChangeCoordinator {
       );
     }
 
+    if (storedPlan.state === "accepted") {
+      throw new DomainError(
+        ERROR_CODES.OPERATION_REJECTED,
+        "The change plan was accepted and can no longer be rolled back.",
+        { planId: parsedInput.planId, state: storedPlan.state },
+      );
+    }
+
     if (storedPlan.state !== "applied" || storedPlan.appliedRevision === undefined) {
       throw new DomainError(
         ERROR_CODES.PLAN_NOT_APPLIED,
         "Only an applied change plan can be rolled back.",
         { planId: parsedInput.planId },
+      );
+    }
+
+    const appliedStack = await this.planStore.readAppliedStack(storedPlan.plan.projectRoot);
+    const latestAppliedPlanId = appliedStack.at(-1) ?? null;
+    if (latestAppliedPlanId !== storedPlan.plan.planId) {
+      throw new DomainError(
+        ERROR_CODES.OPERATION_REJECTED,
+        "Only the latest applied plan can be rolled back; roll back newer plans first.",
+        { planId: parsedInput.planId, latestAppliedPlanId },
       );
     }
 
@@ -1260,16 +1291,85 @@ export class ChangeCoordinator {
       });
       storedPlan.state = "rolled_back";
       storedPlan.recoveryRequired = false;
-      if (this.appliedPlanByProject.get(storedPlan.plan.projectRoot) === storedPlan.plan.planId) {
-        this.appliedPlanByProject.delete(storedPlan.plan.projectRoot);
-      }
+      await this.planStore.save(storedPlan.plan.projectRoot, storedPlan);
+      await this.planStore.writeAppliedStack(storedPlan.plan.projectRoot, appliedStack.slice(0, -1));
       return report;
     } catch (error) {
       if (operation.kind === "project.setting.set") {
-        this.rememberProjectSettingRecovery(storedPlan, error);
+        await this.rememberProjectSettingRecovery(storedPlan, error);
       }
       throw error;
     }
+  }
+
+  async acceptChange(input: ApplyChangeInput): Promise<AcceptReport> {
+    return this.withAudit("accept", input.projectRoot, input.planId, input, () =>
+      this.acceptChangeInternal(input),
+    );
+  }
+
+  private async acceptChangeInternal(input: ApplyChangeInput): Promise<AcceptReport> {
+    const parsedInput = applyChangeInputSchema.parse(input);
+    return this.withProjectLease(parsedInput.projectRoot, parsedInput.leaseId, () =>
+      this.acceptChangeCore(parsedInput),
+    );
+  }
+
+  /**
+   * Finalizes an applied plan together with every older applied plan, releasing
+   * their rollback state in the editor so newer plans can continue stacking.
+   */
+  private async acceptChangeCore(parsedInput: ApplyChangeInput): Promise<AcceptReport> {
+    const storedPlan = await this.requirePlan(parsedInput.planId, parsedInput.projectRoot);
+    const planId = storedPlan.plan.planId;
+
+    if (storedPlan.state === "accepted") {
+      throw new DomainError(
+        ERROR_CODES.OPERATION_REJECTED,
+        "The change plan has already been accepted.",
+        { planId, state: storedPlan.state },
+      );
+    }
+    if (storedPlan.state !== "applied") {
+      throw new DomainError(
+        ERROR_CODES.PLAN_NOT_APPLIED,
+        "Only an applied change plan can be accepted.",
+        { planId, state: storedPlan.state },
+      );
+    }
+    if (storedPlan.recoveryRequired === true) {
+      throw new DomainError(
+        ERROR_CODES.PROJECT_BUSY,
+        "The change plan still requires recovery; roll it back instead of accepting it.",
+        { planId, recoveryRequired: true },
+      );
+    }
+
+    const projectRoot = storedPlan.plan.projectRoot;
+    const appliedStack = await this.planStore.readAppliedStack(projectRoot);
+    const index = appliedStack.indexOf(planId);
+    const acceptedPlanIds = index === -1 ? [planId] : appliedStack.slice(0, index + 1);
+    const remainingAppliedPlanIds = index === -1 ? appliedStack : appliedStack.slice(index + 1);
+
+    const editorReport = await this.bridge.acceptChange(projectRoot, { planId });
+    for (const acceptedPlanId of acceptedPlanIds) {
+      const acceptedPlan =
+        acceptedPlanId === planId ? storedPlan : await this.planStore.load(projectRoot, acceptedPlanId);
+      if (acceptedPlan !== null && acceptedPlan.state === "applied") {
+        acceptedPlan.state = "accepted";
+        await this.planStore.save(projectRoot, acceptedPlan);
+      }
+    }
+    await this.planStore.writeAppliedStack(projectRoot, remainingAppliedPlanIds);
+
+    return {
+      schemaVersion: "0.2",
+      planId,
+      status: "accepted",
+      acceptedPlanIds,
+      remainingAppliedPlanIds,
+      editorReleasedPlanIds: editorReport.releasedPlanIds,
+    };
   }
 
   async runCurrentScene(input: RunCurrentSceneInput): Promise<RunDiagnostics> {
@@ -1366,25 +1466,17 @@ export class ChangeCoordinator {
   }
 
   private async requirePlan(planId: string, projectRootInput: string): Promise<StoredPlan> {
-    const storedPlan = this.plans.get(planId);
-    if (storedPlan === undefined) {
+    const projectRoot = await normalizeProjectRoot(projectRootInput);
+    const storedPlan = isSafePlanId(planId) ? await this.planStore.load(projectRoot, planId) : null;
+    if (storedPlan === null) {
       throw new DomainError(ERROR_CODES.PLAN_NOT_FOUND, "The change plan was not found.", {
         planId,
       });
     }
-
-    const projectRoot = await normalizeProjectRoot(projectRootInput);
-    if (storedPlan.plan.projectRoot !== projectRoot) {
-      throw new DomainError(
-        ERROR_CODES.UNSAFE_OPERATION,
-        "The plan project root does not match the requested project root.",
-        { planId },
-      );
-    }
     return storedPlan;
   }
 
-  private rememberProjectSettingRecovery(storedPlan: StoredPlan, error: unknown): void {
+  private async rememberProjectSettingRecovery(storedPlan: StoredPlan, error: unknown): Promise<void> {
     if (!(error instanceof DomainError) || typeof error.details !== "object" || error.details === null) {
       return;
     }
@@ -1406,7 +1498,12 @@ export class ChangeCoordinator {
       storedPlan.appliedRevision = storedPlan.appliedRevision ?? storedPlan.plan.expectedRevision;
       storedPlan.appliedFileRevision = storedPlan.appliedFileRevision ?? storedPlan.plan.expectedFileRevision ?? undefined;
     }
-    this.appliedPlanByProject.set(storedPlan.plan.projectRoot, storedPlan.plan.planId);
+    const projectRoot = storedPlan.plan.projectRoot;
+    await this.planStore.save(projectRoot, storedPlan);
+    const appliedStack = await this.planStore.readAppliedStack(projectRoot);
+    if (!appliedStack.includes(storedPlan.plan.planId)) {
+      await this.planStore.writeAppliedStack(projectRoot, [...appliedStack, storedPlan.plan.planId]);
+    }
   }
 
   private async assertPlanRevision(plan: ChangePlan): Promise<void> {

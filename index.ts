@@ -6,8 +6,10 @@ import { LocalReferenceService } from "./src/application/reference-service.js";
 import { HttpGodotBridge } from "./src/infrastructure/http-godot-bridge.js";
 import { FileOperationAuditStore } from "./src/infrastructure/operation-audit-store.js";
 import { FileProjectLeaseStore } from "./src/infrastructure/project-lease-store.js";
+import { FileChangePlanStore } from "./src/infrastructure/change-plan-store.js";
 import { registerCapabilitiesResource } from "./src/resources/capabilities.js";
 import {
+  registerAcceptChangeTool,
   registerApplyChangeTool,
   registerConfirmChangeTool,
   registerEditorContextTool,
@@ -49,6 +51,7 @@ const changeCoordinator = new ChangeCoordinator(
   bridge,
   new FileOperationAuditStore(),
   new FileProjectLeaseStore(),
+  new FileChangePlanStore(),
 );
 const taskCoordinator = new TaskCoordinator(
   changeCoordinator,
@@ -69,6 +72,7 @@ export const previewDiagnosticRepair = registerPreviewDiagnosticRepairTool(serve
 export const confirmSceneChange = registerConfirmChangeTool(server, changeCoordinator);
 export const applySceneChange = registerApplyChangeTool(server, changeCoordinator);
 export const rollbackSceneChange = registerRollbackChangeTool(server, changeCoordinator);
+export const acceptSceneChange = registerAcceptChangeTool(server, changeCoordinator);
 export const runCurrentScene = registerRunCurrentSceneTool(server, changeCoordinator);
 export const runScene = registerRunSceneTool(server, changeCoordinator);
 export const createTask = registerCreateTaskTool(server, taskCoordinator);

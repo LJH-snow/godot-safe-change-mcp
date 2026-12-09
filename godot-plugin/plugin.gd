@@ -32,6 +32,44 @@ const CHANGE_LOCK_DIR := "res://.godot/godot-safe-change/change-owner.lock"
 const CHANGE_LOCK_OWNER_PATH := "res://.godot/godot-safe-change/change-owner.lock/owner.json"
 const CHANGE_LOCK_SCHEMA_VERSION := "0.1"
 const CHANGE_LOCK_TTL_SECONDS := 30.0
+# Rollbackable applied plans held by this editor (the live top plus the stack below it).
+const MAX_APPLIED_PLANS := 20
+# Every field that describes the latest applied plan. A new apply snapshots these
+# into applied_stack so older plans stay rollbackable in last-in, first-out order.
+const APPLIED_STATE_FIELDS := [
+    "last_applied_plan_id",
+    "last_applied_revision",
+    "last_applied_kind",
+    "last_applied_undo_history_id",
+    "last_applied_undo_version",
+    "last_applied_undo_action",
+    "last_applied_undo_label",
+    "last_applied_scene_path",
+    "last_script_path",
+    "last_script_original_content",
+    "last_script_applied_revision",
+    "last_script_did_not_exist",
+    "last_resource_path",
+    "last_resource_original_content",
+    "last_resource_applied_revision",
+    "last_input_action_name",
+    "last_input_action_original_setting",
+    "last_input_action_applied_revision",
+    "last_autoload_name",
+    "last_autoload_original_setting",
+    "last_autoload_applied_revision",
+    "last_project_setting_key",
+    "last_project_setting_original_exists",
+    "last_project_setting_original_value",
+    "last_project_setting_original_effective_value",
+    "last_project_setting_original_bytes",
+    "last_project_setting_original_revision",
+    "last_project_setting_applied_value",
+    "last_project_setting_applied_bytes",
+    "last_project_setting_applied_revision",
+    "last_project_setting_pending_recovery",
+    "last_project_setting_recovery_phase",
+]
 
 var dock: PanelContainer
 var status_label: Label
@@ -74,11 +112,17 @@ var last_project_setting_applied_bytes := PackedByteArray()
 var last_project_setting_applied_revision := ""
 var last_project_setting_pending_recovery := false
 var last_project_setting_recovery_phase := ""
+# Snapshots of older applied plans, oldest first; the live last_* fields are the top.
+var applied_stack: Array = []
+var empty_applied_state: Dictionary = {}
 var diagnostics := {
     "output": [],
     "warnings": [],
     "errors": [],
 }
+
+func _init() -> void:
+    empty_applied_state = _capture_applied_state()
 
 func _enter_tree() -> void:
     _create_dock()
@@ -131,6 +175,8 @@ func handle_bridge_request(method: String, path: String, body: Variant) -> Dicti
             return _apply_change(body)
         "/v1/changes/rollback":
             return _rollback_change(body)
+        "/v1/changes/accept":
+            return _accept_change(body)
         "/v1/search":
             return _search_project(body)
         "/v1/scripts/read":
@@ -1523,9 +1569,97 @@ func _apply_change(body: Variant) -> Dictionary:
     var prepared := _prepare_change_mutation("apply")
     if not prepared.is_empty():
         return prepared
-    var result := _dispatch_apply_change(body)
+    var result := _apply_change_on_stack(body)
     _release_change_lock()
     return result
+
+func _capture_applied_state() -> Dictionary:
+    var state := {}
+    for field in APPLIED_STATE_FIELDS:
+        var value: Variant = get(field)
+        if value is Dictionary or value is Array:
+            value = value.duplicate(true)
+        state[field] = value
+    return state
+
+func _restore_applied_state(state: Dictionary) -> void:
+    for field in APPLIED_STATE_FIELDS:
+        set(field, state[field])
+
+func _applied_plan_ids() -> Array:
+    var plan_ids := []
+    for entry in applied_stack:
+        plan_ids.append(String(entry["last_applied_plan_id"]))
+    if last_applied_plan_id != "":
+        plan_ids.append(last_applied_plan_id)
+    return plan_ids
+
+func _apply_change_on_stack(body: Variant) -> Dictionary:
+    var plan_id := ""
+    if typeof(body) == TYPE_DICTIONARY:
+        plan_id = String(body.get("planId", ""))
+    # Without a live applied plan, or while recovery is pending, the dispatcher's own guards apply unchanged.
+    if last_applied_plan_id == "" or last_project_setting_pending_recovery or plan_id == "" or plan_id == last_applied_plan_id:
+        return _dispatch_apply_change(body)
+    if _applied_plan_ids().has(plan_id):
+        return _failure("PLAN_ALREADY_APPLIED", "The plan is already applied through this editor bridge.", 409, {"planId": plan_id})
+    if applied_stack.size() + 1 >= MAX_APPLIED_PLANS:
+        return _failure(
+            "OPERATION_REJECTED",
+            "Too many applied plans are still rollbackable; accept or roll back earlier plans before applying another.",
+            409,
+            {"appliedPlanCount": applied_stack.size() + 1, "maxAppliedPlans": MAX_APPLIED_PLANS},
+        )
+    var previous := _capture_applied_state()
+    _restore_applied_state(empty_applied_state)
+    var result := _dispatch_apply_change(body)
+    if last_applied_plan_id == plan_id:
+        # Applied, or adopted as this plan's pending project-setting recovery.
+        applied_stack.append(previous)
+    else:
+        _restore_applied_state(previous)
+    return result
+
+func _accept_change(body: Variant) -> Dictionary:
+    if typeof(body) != TYPE_DICTIONARY:
+        return _failure("VALIDATION_FAILED", "The accept request body must be a JSON object.")
+    var request_body: Dictionary = body
+    if not _has_exact_keys(request_body, ["planId"], ["projectRoot"]):
+        return _failure("VALIDATION_FAILED", "The accept request contains unsupported or missing fields.")
+    var plan_id := String(request_body.get("planId", ""))
+    if not _is_safe_plan_id(plan_id):
+        return _failure("VALIDATION_FAILED", "planId contains unsupported characters.")
+
+    var released := []
+    if plan_id == last_applied_plan_id:
+        if last_project_setting_pending_recovery:
+            return _failure(
+                "PROJECT_BUSY",
+                "The plan still requires project setting recovery; roll it back instead of accepting it.",
+                409,
+                {"phase": last_project_setting_recovery_phase},
+            )
+        released = _applied_plan_ids()
+        applied_stack.clear()
+        _restore_applied_state(empty_applied_state)
+    else:
+        var index := -1
+        for position in range(applied_stack.size()):
+            if String(applied_stack[position]["last_applied_plan_id"]) == plan_id:
+                index = position
+                break
+        if index >= 0:
+            for position in range(index + 1):
+                released.append(String(applied_stack[position]["last_applied_plan_id"]))
+            applied_stack = applied_stack.slice(index + 1)
+
+    return _success("report", {
+        "schemaVersion": "0.2",
+        "planId": plan_id,
+        "status": "accepted",
+        "releasedPlanIds": released,
+        "remainingPlanIds": _applied_plan_ids(),
+    })
 
 func _dispatch_apply_change(body: Variant) -> Dictionary:
     var request_body: Dictionary = body
@@ -1568,7 +1702,7 @@ func _dispatch_apply_change(body: Variant) -> Dictionary:
         if last_applied_plan_id != "":
             return _failure(
                 "PLAN_ALREADY_APPLIED",
-                "Rollback the latest applied plan before applying another plan through this editor bridge.",
+                "The plan is already applied through this editor bridge.",
                 409,
                 {"planId": last_applied_plan_id},
             )
@@ -1591,7 +1725,7 @@ func _dispatch_apply_change(body: Variant) -> Dictionary:
     if last_applied_plan_id != "":
         return _failure(
             "PLAN_ALREADY_APPLIED",
-            "Rollback the latest applied plan before applying another plan through this editor bridge.",
+            "The plan is already applied through this editor bridge.",
             409,
             {"planId": last_applied_plan_id},
         )
@@ -2421,6 +2555,8 @@ func _rollback_change(body: Variant) -> Dictionary:
     if not prepared.is_empty():
         return prepared
     var result := _dispatch_rollback_change(body)
+    if bool(result["body"].get("ok", false)) and last_applied_plan_id == "" and not applied_stack.is_empty():
+        _restore_applied_state(applied_stack.pop_back())
     _release_change_lock()
     return result
 

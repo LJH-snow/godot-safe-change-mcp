@@ -10,6 +10,7 @@ import {
   type PreviewSceneChangeInput,
 } from "../domain/change-contracts.js";
 import {
+  acceptReportSchema,
   changeReportSchema,
   editorContextSchema,
   previewRepairFromDiagnosticInputSchema,
@@ -221,7 +222,8 @@ export function registerRollbackChangeTool(
     {
       name: "rollback_scene_change",
       title: "Rollback a Godot change",
-      description: "Undo the latest applied scene or project-setting plan only when its revisions are still current.",
+      description:
+        "Undo the latest applied scene or project-setting plan only when its revisions are still current. Applied plans stack; roll back newer plans first.",
       inputSchema: applyChangeInputSchema,
       outputSchema: rollbackReportSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -229,6 +231,34 @@ export function registerRollbackChangeTool(
     async (input: ApplyChangeInput) => {
       try {
         const report = await coordinator.rollbackChange(input);
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(report, null, 2) }],
+          structuredContent: report,
+        };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+}
+
+export function registerAcceptChangeTool(
+  server: MCPServer,
+  coordinator: ChangeCoordinator,
+) {
+  return server.tool(
+    {
+      name: "accept_scene_change",
+      title: "Accept a Godot change",
+      description:
+        "Finalize an applied plan and every older applied plan so they are no longer rollbackable; newer applied plans stay rollbackable. Use after the change is verified.",
+      inputSchema: applyChangeInputSchema,
+      outputSchema: acceptReportSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (input: ApplyChangeInput) => {
+      try {
+        const report = await coordinator.acceptChange(input);
         return {
           content: [{ type: "text" as const, text: JSON.stringify(report, null, 2) }],
           structuredContent: report,

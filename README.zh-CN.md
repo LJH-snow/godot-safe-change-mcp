@@ -139,6 +139,9 @@ Inspector 只用于本地开发、手工验收和演示；CI 和生产入口不�
 4. 调用 <code>apply_scene_change</code>，由插件通过 Godot UndoRedo 执行。
 5. 调用 <code>run_current_scene</code>、<code>verify_scene_state</code> 或 <code>verify_diagnostics</code> 收集证据。
 6. 需要撤销时调用 <code>rollback_scene_change</code>；revision 不一致时系统会拒绝覆盖用户修改。
+7. 变更验证通过后调用 <code>accept_scene_change</code> 定稿。
+
+已应用的计划会入栈，多步修改（创建节点 → 设置属性 → 挂载脚本）可以逐个计划 apply，不必先撤销前一步。Rollback 按后进先出执行：只能撤销最近一次应用的计划，较新的计划撤销后较旧的计划才重新可撤销。<code>accept_scene_change</code> 会把指定计划及所有更早的已应用计划定稿，并释放编辑器中的回滚状态；更新的计划仍可撤销。每个项目最多保留 20 个已应用但未 accept 的计划。计划与已应用栈持久化在 MCP 状态目录（<code>GODOT_SAFE_CHANGE_STATE_DIR</code>，默认 <code>~/.godot-safe-change-mcp</code>），MCP 服务重启后已确认、已应用的计划仍然有效；但 rollback 仍需同一个编辑器会话，因为 Godot UndoRedo 历史保存在编辑器中。
 
 ## 工作流
 
@@ -168,6 +171,7 @@ flowchart LR
 | 文件/设置 | resource reference、input action、script 创建与区间、autoload 注册、<code>project.setting.set</code> | 使用文件或 project.godot 完整字节 revision guard、独立磁盘读回、原子写入、按原始字节恢复，并在验证后支持受保护 rollback。 |
 | 运行诊断 | <code>run_current_scene</code>、<code>run_scene</code> | 返回 run ID、状态、输出、warning、error、source、line 和 NodePath。 |
 | 多步骤任务 | create/get/advance/pause/resume/cancel | 支持 verify_scene_state、verify_resource_state、verify_script_state、verify_diagnostics、诊断修复预览和 step-level operation ID。 |
+| 变更栈 | <code>accept_scene_change</code>、<code>rollback_scene_change</code> | 每个项目最多 20 个入栈的已应用计划，后进先出 rollback，accept 定稿，计划跨 MCP 重启持久化。 |
 | 并发恢复 | acquire/renew/release task lease、<code>task_status</code>、<code>task_timeline</code> | Lease 持有期间 heartbeat 续租；进程崩溃后按 TTL 接管，并保留审计时间线。 |
 
 ## 安全模型

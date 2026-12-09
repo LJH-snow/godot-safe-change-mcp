@@ -16,6 +16,7 @@ Use the repository's existing control plane and bridge instead of inventing a di
 5. Apply through the existing coordinator and loopback bridge. Scene mutations must be committed by the plugin through Godot UndoRedo. Script and resource edits must use the repository's bounded path checks, revision guard, temporary file, and atomic replacement. Input-action changes must go through the guarded ProjectSettings path.
 6. Verify the actual editor or file state after apply. Capture the operation ID, new revision, concrete change report, run status, diagnostics, and task timeline evidence. A successful HTTP response alone is not verification.
 7. Roll back only the plan or snapshot that was applied, while its plan identity, history, and revision guards still match. Refuse rollback after a user or another window has changed the target; never undo an unrelated user action.
+8. Applied plans stack per project (at most 20). Build multi-step changes plan by plan; roll back last-in, first-out. After verifying a step, call accept_scene_change to finalize it and every older applied plan; accepted plans can no longer be rolled back.
 
 ## Boundaries
 
