@@ -551,3 +551,8 @@
 
 - 新增只读工具 `list_applied_plans`：Agent 可以在 MCP 或编辑器重启后直接看到已应用计划栈、哪个计划现在能回滚，以及其他计划被什么阻挡（`not_latest`、`editor_session_ended`、`editor_unavailable`），不再靠试错。
 - 本地验证：169 项测试（新增 2 项）、typecheck、build、package smoke（`npm run -s package:check`）、release:check、`git diff --check`；本机 Godot 4.7.2 全量 smoke 通过（计划栈阶段与重启阶段新增断言）。
+- PR #69 CI run `48338168337` 四项 required checks 全部通过，并以 merge commit `0423577` 合入 protected `main`。
+
+## 2026-12-09 Phase 51 文件 revision 分派整理
+
+- apply 与 rollback 各自重复的“文件类操作 kind 列表 + 快照读取嵌套条件”收敛为 `readFileRevisionSnapshot`，行为不变；169 项测试不改断言通过。

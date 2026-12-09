@@ -554,11 +554,19 @@
 
 ## Phase 50 — 只读工具 list_applied_plans
 
-状态：in_progress
+状态：complete
 
 - [x] `ChangeCoordinator.listAppliedPlans` 与工具 `list_applied_plans`（readOnly、idempotent）：按栈顺序（最旧在前）返回 planId、reason、operationKind、appliedRevision、appliedEditorSessionId、recoveryRequired、sessionEnded、rollbackAvailable、blockedReason（`not_latest` / `editor_session_ended` / `editor_unavailable`），以及 editorConnection、currentEditorSessionId、maxAppliedPlans、latestPlanId、missingPlanIds。编辑器离线时照常返回；不取 project lease，不新增插件路由。
 - [x] 登记到能力资源与 tool-contracts 测试；README 三语、`docs/CLIENTS.md`、`SKILLS/godot-safe-change/SKILL.md`、CHANGELOG Unreleased 更新。
 - [x] 测试：applied-plan-stack 新增 2 项（顺序与栈顶判定、空栈、回滚后更新；会话结束、编辑器离线、recovery、损坏记录）；169 项测试通过。runtime smoke 在计划栈阶段与编辑器重启阶段断言列表、`rollbackAvailable` 与 `blockedReason`；本机 Godot 4.7.2 全量 smoke 通过。
+- [x] feature branch PR #69 CI run `48338168337` 四项 required checks 全部通过，并以 merge commit `042357781439c003843082ab846eaca0d4ab71fd` 合入 protected `main`。
+
+## Phase 51 — coordinator 文件 revision 分派整理（行为不变）
+
+状态：in_progress
+
+- [x] apply 前置检查（`assertPlanRevision`）与 rollback 中“是否为文件类操作”的十种 kind 列表和按 kind 选择快照读取的嵌套条件，收敛为共享的 `readFileRevisionSnapshot`：对无文件 revision 的操作返回 null 且不读取，原有的 `VALIDATION_FAILED` 消息与检查顺序保持不变。新增文件类操作只需改一处。
+- [x] 等价重构：测试不改断言即通过（169 项），typecheck 通过；runtime smoke 由 CI 两个 Godot 版本覆盖。
 - [ ] feature branch 四项 required checks 通过后以 merge commit 合入 protected `main`。
 
 ## 完成定义
