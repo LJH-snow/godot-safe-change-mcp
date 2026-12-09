@@ -519,3 +519,10 @@
 - 清理由 preview 后的节流触发（每项目每进程 10 分钟一次），失败不影响 preview；`GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS=0` 关闭。
 - 本地验证：165 项测试（新增 6 项）、typecheck、build、package smoke、release:check、`git diff --check` 通过；插件未改动，runtime smoke 交由 CI 两个 Godot 版本覆盖。
 - 保留边界：清理基于文件 mtime 的建议性策略，删除前复核 mtime 但不是跨进程锁；不构成完整安全审计。
+- PR #61 CI run `48310511987` 四项 required checks 全部通过，并以 merge commit `661edfcf13d47afc62e2c6613a712f24fdf32662` 合入 protected `main`。
+
+## 2026-12-09 Phase 47 编辑器重启后回滚设计调研
+
+- 新增 `docs/design/persistent-rollback.md`：编辑器重启后插件内存中的 `last_*`、栈快照与 UndoRedo 位置全部丢失，rollback 只能返回 `PLAN_NOT_APPLIED`，accept 是唯一出口。
+- 推荐：先做 D（插件会话 id + `EDITOR_SESSION_ENDED`，约 0.5–1 天）；A（文件类持久 journal，约 2–3 天）需同时决定“仅放弃栈顶”的新语义，否则混合栈中价值有限；B（场景类反向操作，约 5–8 天）暂缓。
+- 按执行计划在此停下，等待用户决策。
