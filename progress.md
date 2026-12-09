@@ -512,3 +512,10 @@
 - 直接对 release head dispatch 的 run `48306712882` 因 manifest 尚未存在而在 check job 失败（与 v1.3.0 的 provisional 流程一致），最终 manifest 指向 #58 的全绿 run。
 - 用户完成 npm OTP 发布；registry `latest = 1.4.0`，shasum `a54fc6f9b8015a26d948f369069cec0379334c78`，16 个文件；`gitHead` 为 `cf84327`（仅多不进包的 docs 文件）。FAQ 安装版本更新为 1.4.0。
 - 本机注意：Node 26 下 `npm run package:check` 的嵌套 `npm install` 偶发静默失败，直接 `node scripts/package-smoke.mjs` 与发布时的 `prepublishOnly` 均通过；CI 包边界 job 为准。
+
+## 2026-12-09 Phase 46 计划文件保留与清理
+
+- `FileChangePlanStore` 此前为每次 preview 写一个计划文件且从不删除；现在按状态与 mtime 清理：accepted/rolled_back 默认 7 天，preview/confirmed 28 天，applied 与已应用栈内 id 永不删除，损坏记录与残留临时文件一并清理。
+- 清理由 preview 后的节流触发（每项目每进程 10 分钟一次），失败不影响 preview；`GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS=0` 关闭。
+- 本地验证：165 项测试（新增 6 项）、typecheck、build、package smoke、release:check、`git diff --check` 通过；插件未改动，runtime smoke 交由 CI 两个 Godot 版本覆盖。
+- 保留边界：清理基于文件 mtime 的建议性策略，删除前复核 mtime 但不是跨进程锁；不构成完整安全审计。
