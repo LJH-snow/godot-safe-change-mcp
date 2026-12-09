@@ -533,3 +533,4 @@
 - 兼容：旧插件不返回会话 id 时 MCP 不发送该字段（旧插件会拒绝未知 rollback 字段）；pending project-setting recovery 由 journal 跨重启保留，不受会话检查影响。
 - 本地验证：167 项测试（新增 2 项）、typecheck、build、package smoke、release:check、`git diff --check`；本机 Godot 4.7.2 全量 runtime smoke 通过，新增阶段真实重启 fixture 编辑器。
 - 保留边界：重启后仍不能 rollback（方案 A/B 未实施）；会话 id 只用于诊断与拒绝，不是认证凭据；不构成完整安全审计。
+- PR #63 CI run `48321421971` 四项 required checks 全部通过（含 Godot 4.5.1 上的真实重启阶段），并以 merge commit `a337c7ba5f51796b3bb880cd9d70c871f0068617` 合入 protected `main`。执行计划 Phase 0–47 全部结束。
