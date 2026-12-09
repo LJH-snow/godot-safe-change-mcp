@@ -556,3 +556,4 @@
 ## 2026-12-09 Phase 51 文件 revision 分派整理
 
 - apply 与 rollback 各自重复的“文件类操作 kind 列表 + 快照读取嵌套条件”收敛为 `readFileRevisionSnapshot`，行为不变；169 项测试不改断言通过。
+- PR #70 CI run `48338813172` 四项 required checks 全部通过，并以 merge commit `952b734` 合入 protected `main`。第二轮 Phase 49–51 全部完成；`list_applied_plans` 与 package smoke 修复属于 Unreleased，尚未发布到 npm。

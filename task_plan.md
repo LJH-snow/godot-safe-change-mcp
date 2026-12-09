@@ -563,11 +563,11 @@
 
 ## Phase 51 — coordinator 文件 revision 分派整理（行为不变）
 
-状态：in_progress
+状态：complete
 
 - [x] apply 前置检查（`assertPlanRevision`）与 rollback 中“是否为文件类操作”的十种 kind 列表和按 kind 选择快照读取的嵌套条件，收敛为共享的 `readFileRevisionSnapshot`：对无文件 revision 的操作返回 null 且不读取，原有的 `VALIDATION_FAILED` 消息与检查顺序保持不变。新增文件类操作只需改一处。
 - [x] 等价重构：测试不改断言即通过（169 项），typecheck 通过；runtime smoke 由 CI 两个 Godot 版本覆盖。
-- [ ] feature branch 四项 required checks 通过后以 merge commit 合入 protected `main`。
+- [x] feature branch PR #70 CI run `48338813172` 四项 required checks（含两个 Godot 版本的 runtime smoke）全部通过，并以 merge commit `952b734f257cb0559663becf31a05951d76f1112` 合入 protected `main`。
 
 ## 完成定义
 
