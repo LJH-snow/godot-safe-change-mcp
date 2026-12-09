@@ -545,3 +545,9 @@
 
 - 用户要求继续完善；`docs/EXECUTION_PLAN.md` 追加第 7 节第二轮：Phase 49（package smoke 环境隔离）、Phase 50（只读 `list_applied_plans`）、Phase 51（coordinator 文件 revision 分派等价整理），并列出需要用户决策的候选（场景保存、多操作计划、重启回滚方案 A/B、本地 `fix/project-setting-hardening` 分支）。
 - Phase 49 定位此前本机“静默失败”的根因：外层 `npm run -s` 把 `npm_config_allow_scripts` 与 `npm_config_loglevel=silent` 传给嵌套 `npm install`，`EALLOWSCRIPTS` 的错误文本被吞掉导致回退分支失效。嵌套 npm 改用剔除这些继承变量的环境后，三种调用方式均通过。
+- PR #68 CI run `48337301698` 四项 required checks 全部通过，并以 merge commit `242d5b4` 合入 protected `main`。
+
+## 2026-12-09 Phase 50 list_applied_plans
+
+- 新增只读工具 `list_applied_plans`：Agent 可以在 MCP 或编辑器重启后直接看到已应用计划栈、哪个计划现在能回滚，以及其他计划被什么阻挡（`not_latest`、`editor_session_ended`、`editor_unavailable`），不再靠试错。
+- 本地验证：169 项测试（新增 2 项）、typecheck、build、package smoke（`npm run -s package:check`）、release:check、`git diff --check`；本机 Godot 4.7.2 全量 smoke 通过（计划栈阶段与重启阶段新增断言）。

@@ -545,11 +545,20 @@
 
 ## Phase 49 — 本地 package smoke 不受外层 npm 配置影响
 
-状态：in_progress
+状态：complete
 
 - [x] 根因：`npm run -s package:check` 时外层 npm 以 `npm_config_allow_scripts`（来自用户全局 npmrc）与 `npm_config_loglevel=silent` 环境变量影响嵌套 `npm install`，触发 `EALLOWSCRIPTS` 且错误文本被静默，脚本的文本匹配回退失效；CI 无此配置不受影响。
 - [x] 修复：`scripts/package-smoke.mjs` 的嵌套 `npm pack` / `npm install` 使用剔除小写 `npm_config_*`、`npm_package_*`、`npm_lifecycle_*` 的环境（保留 CI 显式设置的大写 `NPM_CONFIG_*`），保留 `EALLOWSCRIPTS` 回退。
 - [x] 本机 Node 26.4.0 / npm 11.17.0：`npm run -s package:check`、`npm run package:check`、`node scripts/package-smoke.mjs` 三种方式均通过。
+- [x] feature branch PR #68 CI run `48337301698` 四项 required checks 全部通过，并以 merge commit `242d5b4e3fa65f2ce3a35a2036d7c92e6ed916c8` 合入 protected `main`。
+
+## Phase 50 — 只读工具 list_applied_plans
+
+状态：in_progress
+
+- [x] `ChangeCoordinator.listAppliedPlans` 与工具 `list_applied_plans`（readOnly、idempotent）：按栈顺序（最旧在前）返回 planId、reason、operationKind、appliedRevision、appliedEditorSessionId、recoveryRequired、sessionEnded、rollbackAvailable、blockedReason（`not_latest` / `editor_session_ended` / `editor_unavailable`），以及 editorConnection、currentEditorSessionId、maxAppliedPlans、latestPlanId、missingPlanIds。编辑器离线时照常返回；不取 project lease，不新增插件路由。
+- [x] 登记到能力资源与 tool-contracts 测试；README 三语、`docs/CLIENTS.md`、`SKILLS/godot-safe-change/SKILL.md`、CHANGELOG Unreleased 更新。
+- [x] 测试：applied-plan-stack 新增 2 项（顺序与栈顶判定、空栈、回滚后更新；会话结束、编辑器离线、recovery、损坏记录）；169 项测试通过。runtime smoke 在计划栈阶段与编辑器重启阶段断言列表、`rollbackAvailable` 与 `blockedReason`；本机 Godot 4.7.2 全量 smoke 通过。
 - [ ] feature branch 四项 required checks 通过后以 merge commit 合入 protected `main`。
 
 ## 完成定义

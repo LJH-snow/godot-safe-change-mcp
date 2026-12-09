@@ -4,7 +4,7 @@ All notable changes to Godot Safe Change MCP will be documented here.
 
 ## Unreleased
 
-- Nothing yet.
+- Added the read-only list_applied_plans tool: it lists the project's applied change plans oldest first with each plan's reason, operation kind, applied revision and editor session, whether that editor session has ended, and whether rollback is available now with a blockedReason (not_latest, editor_session_ended, or editor_unavailable). It answers while the editor is offline and never takes the project lease.
 
 ## 1.5.0 - 2026-12-09
 

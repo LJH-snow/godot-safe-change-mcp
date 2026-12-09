@@ -110,7 +110,7 @@ Inspector 是 mcp-use 提供的本地 MCP 调试界面。执行 <code>npm ci</co
 4. 在 **Tools** 中先调用 <code>editor_context</code>，确认当前场景、完整节点树和连接状态。
 5. 用 <code>search_project</code> 或 <code>find_references</code> 验证只读搜索。
 6. 测试写入时严格执行 <code>preview_scene_change</code> → <code>confirm_scene_change</code> → <code>apply_scene_change</code> → <code>rollback_scene_change</code>。
-7. 用 <code>operation_history</code>、<code>task_status</code> 和 <code>task_timeline</code> 查看审计、Lease 和恢复证据。
+7. 用 <code>operation_history</code>、<code>task_status</code> 和 <code>task_timeline</code> 查看审计、Lease 和恢复证据；用 <code>list_applied_plans</code> 查看仍在栈中的已应用计划，以及当前哪个计划可以回滚。
 
 调试时可以禁止自动打开浏览器，或完全关闭 Inspector：
 
@@ -171,7 +171,7 @@ flowchart LR
 | 文件/设置 | resource reference、input action、script 创建与区间、autoload 注册、<code>project.setting.set</code> | 使用文件或 project.godot 完整字节 revision guard、独立磁盘读回、原子写入、按原始字节恢复，并在验证后支持受保护 rollback。 |
 | 运行诊断 | <code>run_current_scene</code>、<code>run_scene</code> | 返回 run ID、状态、输出、warning、error、source、line 和 NodePath。 |
 | 多步骤任务 | create/get/advance/pause/resume/cancel | 支持 verify_scene_state、verify_resource_state、verify_script_state、verify_diagnostics、诊断修复预览和 step-level operation ID。 |
-| 变更栈 | <code>accept_scene_change</code>、<code>rollback_scene_change</code> | 每个项目最多 20 个入栈的已应用计划，后进先出 rollback，accept 定稿，计划跨 MCP 重启持久化。 |
+| 变更栈 | <code>list_applied_plans</code>、<code>accept_scene_change</code>、<code>rollback_scene_change</code> | 每个项目最多 20 个入栈的已应用计划，后进先出 rollback，accept 定稿，计划跨 MCP 重启持久化。 |
 | 并发恢复 | acquire/renew/release task lease、<code>task_status</code>、<code>task_timeline</code> | Lease 持有期间 heartbeat 续租；进程崩溃后按 TTL 接管，并保留审计时间线。 |
 
 ## 安全模型

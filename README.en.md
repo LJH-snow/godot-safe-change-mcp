@@ -106,7 +106,7 @@ Use it as follows:
 4. In **Tools**, call <code>editor_context</code> first and check the current scene, full node tree, and connection state.
 5. Use <code>search_project</code> or <code>find_references</code> to verify read-only project intelligence.
 6. For writes, keep the lifecycle explicit: <code>preview_scene_change</code> → <code>confirm_scene_change</code> → <code>apply_scene_change</code> → <code>rollback_scene_change</code>.
-7. Use <code>operation_history</code>, <code>task_status</code>, and <code>task_timeline</code> to inspect audit, lease, and recovery evidence.
+7. Use <code>operation_history</code>, <code>task_status</code>, and <code>task_timeline</code> to inspect audit, lease, and recovery evidence, and <code>list_applied_plans</code> to see which applied plans are still on the stack and which one can be rolled back now.
 
 To debug without opening a browser, or to disable the UI entirely:
 
@@ -167,7 +167,7 @@ flowchart LR
 | Files and settings | resource references, input actions, script ranges, autoload registration, <code>project.setting.set</code> | File or project-settings revision guards, full-byte revisions, independent disk readback, atomic writes, byte-preserving recovery, and guarded rollback. |
 | Runtime evidence | <code>run_current_scene</code>, <code>run_scene</code> | Run IDs, terminal state, output, warnings, errors, source, line, and NodePath evidence. |
 | Multi-step work | create/get/advance/pause/resume/cancel | Scene/resource/script verification steps, diagnostics repair preview, and step-level operation IDs. |
-| Change stack | <code>accept_scene_change</code>, <code>rollback_scene_change</code> | Up to 20 stacked applied plans per project, last-in-first-out rollback, accept to finalize, and plan persistence across MCP restarts. |
+| Change stack | <code>list_applied_plans</code>, <code>accept_scene_change</code>, <code>rollback_scene_change</code> | Up to 20 stacked applied plans per project, last-in-first-out rollback, accept to finalize, and plan persistence across MCP restarts. |
 | Recovery | task leases, <code>task_status</code>, <code>task_timeline</code> | Heartbeats, TTL takeover, owner visibility, and auditable recovery events. |
 
 ## Safety model
