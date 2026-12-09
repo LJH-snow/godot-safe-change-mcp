@@ -557,3 +557,10 @@
 
 - apply 与 rollback 各自重复的“文件类操作 kind 列表 + 快照读取嵌套条件”收敛为 `readFileRevisionSnapshot`，行为不变；169 项测试不改断言通过。
 - PR #70 CI run `48338813172` 四项 required checks 全部通过，并以 merge commit `952b734` 合入 protected `main`。第二轮 Phase 49–51 全部完成；`list_applied_plans` 与 package smoke 修复属于 Unreleased，尚未发布到 npm。
+
+## 2026-12-09 Phase 52 scene.save
+
+- 用户同意新增 `scene.save`。场景类修改此前只在编辑器内存中，不手动保存就会丢；现在可以经预览与确认把当前打开的场景保存到它的 `.tscn`，回滚恢复保存前的原始字节（文件自保存后未被改动时），不碰内存场景。
+- 实现复用插件 resource 类的字节恢复路径与 MCP 的 `readFileRevisionSnapshot`（Phase 51 整理后只需改一处）。
+- 真实 Godot 4.7.2 实测：保存后的 `.tscn` 节点行带 `unique_id` 属性，smoke 断言按节点名与类型匹配；回滚后文件与原始字节完全一致，headless 编辑器未因磁盘写回而重载场景。
+- 本地验证：172 项测试（新增 3 项）、typecheck、build、package smoke、release:check、`git diff --check`；本机 Godot 4.7.2 全量 smoke 通过。

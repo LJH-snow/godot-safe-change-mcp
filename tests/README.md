@@ -51,6 +51,7 @@ The real EditorPlugin check uses godot-fixture and requires a local Godot 4.x ed
 7c. Preview, confirm, apply, and roll back a scene.add_group on the scene root; a duplicate add and a remove_group on an absent membership must be rejected, and editor_context must expose the node's groups.
 7d. Preview, confirm, apply, and roll back a scene.reorder_node moving a fixture node to a new sibling index; verify editor_context reports the new order after apply and the original order after rollback, and a same-index reorder must be rejected.
 7e. Preview, confirm, apply, and roll back a scene.set_unique_name on a fixture node; verify editor_context reports the flag after apply and its absence after rollback, and a same-state toggle must be rejected.
+7f. Create a node, then preview, confirm, and apply a scene.save of res://main.tscn: the file must contain the new node, a scene.save of a scene that is not open must be rejected, an external edit of the saved file must block rollback without being overwritten, and rolling back the save must restore the original bytes exactly while the in-memory node remains.
 8. Send a direct loopback `/v1/changes/apply` request with `nodePath: "../Canvas"` and verify the plugin itself returns HTTP 400 with `VALIDATION_FAILED`, without relying on MCP/Zod validation.
 9. Call confirm_scene_change with the returned planId and expectedRevision.
 10. Call apply_scene_change and verify the node appears in the scene tree and the report contains an undo label and new revision.

@@ -2490,6 +2490,50 @@ try {
   assert.equal((await readEditorContext(fixtureRoot)).revision, stackBaseContext.revision);
   stage("applied plan stack accept complete");
 
+  stage("exercise scene save");
+  const mainScenePath = path.join(fixtureRoot, "main.tscn");
+  const originalMainScene = await readFile(mainScenePath);
+  const saveBaseContext = await readEditorContext(fixtureRoot);
+  await expectToolError("preview_scene_change", {
+    projectRoot: fixtureRoot,
+    reason: "Save a scene that is not open.",
+    operation: { kind: "scene.save", scenePath: "res://instance_source.tscn" },
+  }, /VALIDATION_FAILED[\s\S]*currently open/);
+  const savedMarker = await previewConfirmApply(fixtureRoot, "Save: create a node to persist.", {
+    kind: "scene.create_node", parentPath: ".", nodeName: "CiSavedMarker", nodeType: "Node2D",
+  });
+  assert.doesNotMatch(originalMainScene.toString("utf8"), /CiSavedMarker/);
+  assert.doesNotMatch(await readFile(mainScenePath, "utf8"), /CiSavedMarker/, "apply alone does not write the scene file");
+  const scenePlanBeforeSave = await readEditorContext(fixtureRoot);
+  const sceneSave = await previewConfirmApply(fixtureRoot, "Save: persist the confirmed scene edits.", {
+    kind: "scene.save", scenePath: "res://main.tscn",
+  });
+  assert.equal(sceneSave.plan.diff[0].kind, "scene.save");
+  assert.equal(sceneSave.applied.revision, scenePlanBeforeSave.revision, "saving does not change the in-memory scene");
+  const savedMainScene = await readFile(mainScenePath, "utf8");
+  assert.match(savedMainScene, /\[node name="CiSavedMarker" type="Node2D" parent="\."[^\]]*\]/);
+  const saveListing = structured(await request("tools/call", {
+    name: "list_applied_plans",
+    arguments: { projectRoot: fixtureRoot },
+  }));
+  assert.equal(saveListing.latestPlanId, sceneSave.plan.planId);
+  assert.equal(saveListing.plans.at(-1).operationKind, "scene.save");
+
+  await writeFile(mainScenePath, savedMainScene + "\n; edited outside the editor\n", "utf8");
+  await expectToolError("rollback_scene_change", {
+    projectRoot: fixtureRoot,
+    planId: sceneSave.plan.planId,
+  }, /REVISION_CONFLICT/);
+  assert.match(await readFile(mainScenePath, "utf8"), /edited outside the editor/, "an external edit is never overwritten");
+  await writeFile(mainScenePath, savedMainScene, "utf8");
+
+  await rollbackPlan(fixtureRoot, sceneSave.plan.planId);
+  assert.deepEqual(await readFile(mainScenePath), originalMainScene, "rolling back a save restores the original bytes");
+  assert.ok(sceneNode(await readEditorContext(fixtureRoot), "CiSavedMarker"), "the in-memory edit survives rolling back the save");
+  await rollbackPlan(fixtureRoot, savedMarker.plan.planId);
+  assert.equal((await readEditorContext(fixtureRoot)).revision, saveBaseContext.revision);
+  stage("scene save complete");
+
   const taskPlan = structured(await request("tools/call", {
     name: "preview_scene_change",
     arguments: {

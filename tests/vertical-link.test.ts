@@ -165,6 +165,10 @@ class FakeGodotBridge implements GodotBridge {
     const isProjectSetting =
       dynamicOperation?.kind === "project.setting.set" &&
       dynamicOperation.settingKey !== undefined;
+    const isSceneSave = inputOperation?.kind === "scene.save";
+    if (isSceneSave) {
+      this.resourceSnapshot = { ...this.resourceSnapshot, revision: "scene-file-revision-2" };
+    }
     if (isInputAction && inputOperation !== undefined) {
       this.inputActionBeforeApplySnapshot = structuredClone(this.inputActionSnapshot);
       let events = [...this.inputActionSnapshot.events];
@@ -213,6 +217,7 @@ class FakeGodotBridge implements GodotBridge {
       undoLabel: isProjectSetting ? "Godot Safe Change: Set project setting" : "Godot Safe Change: Add node",
       ...(isInputAction ? { fileRevision: "input-revision-2" } : {}),
       ...(isProjectSetting ? { fileRevision: "settings-revision-2" } : {}),
+      ...(isSceneSave ? { fileRevision: "scene-file-revision-2" } : {}),
     };
   }
 
@@ -2076,6 +2081,82 @@ describe("ChangeCoordinator", () => {
     assert.equal(plan.operations[0]?.kind, "resource.replace_reference");
     assert.equal(plan.diff[0]?.kind, "resource.replace_reference");
     assert.equal(bridge.applied.length, 0);
+  });
+
+  test("previews saving the current scene with scene and file revision guards", async () => {
+    const bridge = new FakeGodotBridge();
+    const coordinator = new ChangeCoordinator(bridge);
+
+    const plan = await coordinator.previewSceneChange({
+      projectRoot,
+      reason: "Persist the confirmed scene edits.",
+      operation: { kind: "scene.save", scenePath: "res://main.tscn" },
+    });
+
+    assert.equal(plan.expectedRevision, "revision-1");
+    assert.equal(plan.expectedFileRevision, "resource-revision-1");
+    assert.equal(plan.diff[0]?.kind, "scene.save");
+    assert.equal(plan.diff[0]?.target, "res://main.tscn");
+    assert.equal(bridge.applied.length, 0);
+  });
+
+  test("rejects saving a scene that is not open or is not a .tscn", async () => {
+    const bridge = new FakeGodotBridge();
+    const coordinator = new ChangeCoordinator(bridge);
+
+    await assert.rejects(
+      () =>
+        coordinator.previewSceneChange({
+          projectRoot,
+          reason: "Save another scene.",
+          operation: { kind: "scene.save", scenePath: "res://other.tscn" },
+        }),
+      (error: unknown) =>
+        error instanceof DomainError &&
+        error.code === ERROR_CODES.VALIDATION_FAILED &&
+        (error.details as { currentScenePath?: string }).currentScenePath === "res://main.tscn",
+    );
+    for (const scenePath of ["res://resources/theme.tres", "res://../main.tscn", "/abs/main.tscn"]) {
+      await assert.rejects(() =>
+        coordinator.previewSceneChange({
+          projectRoot,
+          reason: "Save an unsupported path.",
+          operation: { kind: "scene.save", scenePath } as never,
+        }),
+      );
+    }
+    assert.equal(bridge.applied.length, 0);
+  });
+
+  test("applies a scene save and rolls it back only while the saved file is unchanged", async () => {
+    const bridge = new FakeGodotBridge();
+    const coordinator = new ChangeCoordinator(bridge);
+    const save = async () => {
+      const plan = await coordinator.previewSceneChange({
+        projectRoot,
+        reason: "Persist the confirmed scene edits.",
+        operation: { kind: "scene.save", scenePath: "res://main.tscn" },
+      });
+      await coordinator.confirmChange({ projectRoot, planId: plan.planId, expectedRevision: plan.expectedRevision });
+      const report = await coordinator.applyChange({ projectRoot, planId: plan.planId });
+      return { plan, report };
+    };
+
+    const { plan, report } = await save();
+    assert.equal(report.fileRevision, "scene-file-revision-2");
+    assert.equal(bridge.applied[0]?.expectedFileRevision, "resource-revision-1");
+
+    bridge.resourceSnapshot = { ...bridge.resourceSnapshot, revision: "edited-outside" };
+    await assert.rejects(
+      () => coordinator.rollbackChange({ projectRoot, planId: plan.planId }),
+      (error: unknown) => error instanceof DomainError && error.code === ERROR_CODES.REVISION_CONFLICT,
+    );
+    assert.equal(bridge.rolledBack.length, 0);
+
+    bridge.resourceSnapshot = { ...bridge.resourceSnapshot, revision: "scene-file-revision-2" };
+    const rollback = await coordinator.rollbackChange({ projectRoot, planId: plan.planId });
+    assert.equal(rollback.status, "rolled_back");
+    assert.equal(bridge.rolledBack[0]?.expectedFileRevision, "scene-file-revision-2");
   });
 
   test("previews a bounded input action key addition", async () => {

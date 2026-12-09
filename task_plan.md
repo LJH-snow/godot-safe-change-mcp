@@ -569,6 +569,17 @@
 - [x] 等价重构：测试不改断言即通过（169 项），typecheck 通过；runtime smoke 由 CI 两个 Godot 版本覆盖。
 - [x] feature branch PR #70 CI run `48338813172` 四项 required checks（含两个 Godot 版本的 runtime smoke）全部通过，并以 merge commit `952b734f257cb0559663becf31a05951d76f1112` 合入 protected `main`。
 
+## Phase 52 — 受限场景保存 scene.save
+
+状态：in_progress
+
+- [x] 用户同意新增 `scene.save` 写操作类型（2026-12-09）；执行计划第 8 节记录范围与边界。
+- [x] 契约：`{ kind: "scene.save", scenePath }`（项目内 `.tscn`，必须等于当前打开的场景），diff `scene.save`；preview 以场景 revision 与 `.tscn` 文件 revision 为守卫；`readFileRevisionSnapshot` 增加 `scene.save`。
+- [x] 插件：校验字段与路径，apply 保留原始字节后调用 `EditorInterface.save_scene()`，失败且文件变化时恢复原字节；应用状态复用 resource 类，rollback 走现有“文件 revision 守卫 + 原子写回原字节”路径，不碰内存场景，外部修改时拒绝且不覆盖。
+- [x] 测试：vertical-link 新增 3 项（预览守卫；非当前场景、非 `.tscn`、越界路径拒绝；外部修改阻止回滚、正常回滚）；172 项测试通过。runtime smoke 新增 scene save 阶段（保存后文件含新节点、非当前场景被拒、外部修改阻止回滚且保留、回滚后字节完全一致且内存节点仍在、回滚节点回到基线 revision）；本机 Godot 4.7.2 全量 smoke 通过。
+- [x] 文档：README 三语（能力表与计划栈段落）、`godot-plugin/README.md`、`tests/README.md`、`SKILL.md`、能力资源 writePolicy、CHANGELOG Unreleased。
+- [ ] feature branch 四项 required checks 通过后以 merge commit 合入 protected `main`，随后发布 1.6.0。
+
 ## 完成定义
 
 只有在验收标准全部满足、自动化检查通过，并且真实或 fixture Godot 链路有可复现证据后，才将所有阶段标记为 `complete`。
