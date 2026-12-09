@@ -456,6 +456,43 @@ export const operationHistoryReportSchema = z.object({
   operations: z.array(operationAuditEntrySchema),
 });
 
+export const listAppliedPlansInputSchema = z.object({
+  projectRoot: z.string().min(1),
+});
+
+export const appliedPlanBlockedReasonSchema = z.enum(["not_latest", "editor_session_ended", "editor_unavailable"]);
+
+export const appliedPlanSummarySchema = z.object({
+  planId: z.string().min(1),
+  reason: z.string(),
+  operationKind: z.string().min(1),
+  appliedRevision: z.string().nullable(),
+  appliedEditorSessionId: z.string().nullable(),
+  recoveryRequired: z.boolean(),
+  /** True when the editor that applied the plan is no longer running. */
+  sessionEnded: z.boolean(),
+  /** Stack position and editor session allow rollback; revision guards are still checked on rollback. */
+  rollbackAvailable: z.boolean(),
+  blockedReason: appliedPlanBlockedReasonSchema.nullable(),
+});
+
+export const appliedPlansReportSchema = z.object({
+  schemaVersion: z.literal("0.1"),
+  projectRoot: z.string().min(1),
+  editorConnection: z.enum(["connected", "disconnected"]),
+  currentEditorSessionId: z.string().nullable(),
+  maxAppliedPlans: z.number().int().positive(),
+  latestPlanId: z.string().nullable(),
+  /** Oldest first; only the last entry can be rolled back. */
+  plans: z.array(appliedPlanSummarySchema),
+  /** Ids listed on the applied stack whose plan record could not be loaded. */
+  missingPlanIds: z.array(z.string()),
+});
+
+export type ListAppliedPlansInput = z.infer<typeof listAppliedPlansInputSchema>;
+export type AppliedPlanSummary = z.infer<typeof appliedPlanSummarySchema>;
+export type AppliedPlansReport = z.infer<typeof appliedPlansReportSchema>;
+
 export type OperationKind = z.infer<typeof operationKindSchema>;
 export type OperationAuditEntry = z.infer<typeof operationAuditEntrySchema>;
 export type OperationHistoryInput = z.infer<typeof operationHistoryInputSchema>;

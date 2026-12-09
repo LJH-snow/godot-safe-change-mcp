@@ -28,6 +28,7 @@ import {
 } from "../src/tools/editor-workflow.js";
 import { registerFindReferencesTool } from "../src/tools/project-references.js";
 import { registerOperationHistoryTool } from "../src/tools/operation-history.js";
+import { registerListAppliedPlansTool } from "../src/tools/applied-plans.js";
 import { registerProjectOverviewTool } from "../src/tools/project-overview.js";
 import { registerSearchProjectTool } from "../src/tools/project-search.js";
 import {
@@ -81,6 +82,7 @@ const ALL_TOOLS = [
   "search_project",
   "project_overview",
   "operation_history",
+  "list_applied_plans",
   "find_references",
 ] as const;
 
@@ -92,6 +94,7 @@ const READ_ONLY_TOOLS = new Set<string>([
   "preview_scene_change",
   "preview_diagnostic_repair",
   "operation_history",
+  "list_applied_plans",
   "get_task",
   "task_status",
   "task_timeline",
@@ -177,6 +180,7 @@ before(async () => {
   registerRollbackChangeTool(stubServer, changeCoordinator);
   registerAcceptChangeTool(stubServer, changeCoordinator);
   registerOperationHistoryTool(stubServer, changeCoordinator);
+  registerListAppliedPlansTool(stubServer, changeCoordinator);
   registerCreateTaskTool(stubServer, taskCoordinator);
   registerGetTaskTool(stubServer, taskCoordinator);
   registerTaskStatusTool(stubServer, taskCoordinator);
