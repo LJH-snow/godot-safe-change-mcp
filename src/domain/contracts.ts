@@ -114,6 +114,8 @@ export const editorContextSchema = z.object({
   }),
   selection: z.array(sceneNodeSchema),
   openResources: z.array(z.string()),
+  /** Random id of the running editor process; rollback state never survives a restart. */
+  editorSessionId: z.string().min(1).optional(),
   projectSettingRecovery: z
     .object({
       pending: z.boolean(),
@@ -330,6 +332,8 @@ export interface RollbackRequest {
   planId: string;
   expectedRevision: string;
   expectedFileRevision?: string;
+  /** Editor session that applied the plan; omitted for plans applied by older plugins. */
+  editorSessionId?: string;
 }
 
 export const changeReportSchema = z.object({
@@ -340,6 +344,7 @@ export const changeReportSchema = z.object({
   operationCount: z.number().int().nonnegative(),
   undoLabel: z.string().min(1),
   fileRevision: z.string().optional(),
+  editorSessionId: z.string().min(1).optional(),
 });
 
 export type ChangeReport = z.infer<typeof changeReportSchema>;

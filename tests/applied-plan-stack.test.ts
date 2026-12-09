@@ -32,6 +32,18 @@ class StackingBridge implements GodotBridge {
   readonly editorStack: Array<{ planId: string; previousRevision: string }> = [];
   readonly appliedPlanIds: string[] = [];
   readonly acceptCalls: string[] = [];
+  readonly rollbackCalls: RollbackRequest[] = [];
+  sessionId: string | undefined = "session-1";
+
+  /** Simulates an editor restart without saving: in-memory rollback state and unsaved scene edits are gone. */
+  restartEditor(sessionId: string): void {
+    this.sessionId = sessionId;
+    const oldest = this.editorStack[0];
+    if (oldest !== undefined) {
+      this.revision = oldest.previousRevision;
+    }
+    this.editorStack.length = 0;
+  }
 
   async getContext(): Promise<EditorContext> {
     return {
@@ -39,6 +51,7 @@ class StackingBridge implements GodotBridge {
       projectRoot,
       connection: "connected",
       revision: this.revision,
+      ...(this.sessionId === undefined ? {} : { editorSessionId: this.sessionId }),
       project: { name: "Stack", path: projectRoot },
       currentScene: {
         path: "res://main.tscn",
@@ -65,10 +78,12 @@ class StackingBridge implements GodotBridge {
       revision: this.revision,
       operationCount: request.operations.length,
       undoLabel: "Godot Safe Change: Add node",
+      ...(this.sessionId === undefined ? {} : { editorSessionId: this.sessionId }),
     };
   }
 
   async rollbackChange(_projectRoot: string, request: RollbackRequest): Promise<RollbackReport> {
+    this.rollbackCalls.push(request);
     const top = this.editorStack.at(-1);
     assert.equal(top?.planId, request.planId, "the editor only undoes its latest applied plan");
     assert.equal(request.expectedRevision, this.revision);
@@ -352,5 +367,46 @@ describe("applied plan stack", () => {
     } finally {
       await rm(otherProject, { recursive: true, force: true });
     }
+  });
+  test("rollback after an editor restart reports EDITOR_SESSION_ENDED and accept still finalizes the plans", async () => {
+    const bridge = new StackingBridge();
+    const stateDirectory = await freshStateDirectory();
+    const coordinator = coordinatorFor(bridge, stateDirectory);
+    const first = await applyMarker(coordinator, "First");
+    const second = await applyMarker(coordinator, "Second");
+    assert.equal(bridge.rollbackCalls.length, 0);
+
+    bridge.restartEditor("session-2");
+    const restarted = coordinatorFor(bridge, stateDirectory);
+    await assert.rejects(
+      () => restarted.rollbackChange({ projectRoot, planId: second }),
+      rejectsWith(
+        ERROR_CODES.EDITOR_SESSION_ENDED,
+        (details) =>
+          details.planId === second &&
+          details.appliedEditorSessionId === "session-1" &&
+          details.currentEditorSessionId === "session-2",
+      ),
+    );
+    assert.equal(bridge.rollbackCalls.length, 0, "the editor is not asked to undo a plan it no longer holds");
+
+    const accepted = await restarted.acceptChange({ projectRoot, planId: second });
+    assert.deepEqual(accepted.acceptedPlanIds, [first, second]);
+    assert.deepEqual(accepted.remainingAppliedPlanIds, []);
+
+    const third = await applyMarker(restarted, "Third");
+    const rollback = await restarted.rollbackChange({ projectRoot, planId: third });
+    assert.equal(rollback.status, "rolled_back");
+    assert.equal(bridge.rollbackCalls.at(-1)?.editorSessionId, "session-2");
+  });
+
+  test("plans applied by a plugin without session ids keep the previous rollback behavior", async () => {
+    const bridge = new StackingBridge();
+    bridge.sessionId = undefined;
+    const coordinator = coordinatorFor(bridge, await freshStateDirectory());
+    const planId = await applyMarker(coordinator, "Legacy");
+    await coordinator.rollbackChange({ projectRoot, planId });
+    assert.equal(bridge.rollbackCalls.length, 1);
+    assert.equal("editorSessionId" in bridge.rollbackCalls[0]!, false);
   });
 });

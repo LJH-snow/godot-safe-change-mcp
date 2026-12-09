@@ -91,7 +91,7 @@ Run this sequence in the client:
 4. confirm_scene_change → apply_scene_change — write only after explicit confirmation.
 5. verify_scene_state or verify_resource_state — collect bounded evidence.
 6. rollback_scene_change — undo only while the applied revision is still current; applied plans stack, so roll back the latest one first.
-7. accept_scene_change — finalize a verified plan (and every older applied plan) so it is no longer rollbackable.
+7. accept_scene_change — finalize a verified plan (and every older applied plan) so it is no longer rollbackable. It is also the way out when rollback returns EDITOR_SESSION_ENDED after an editor restart.
 
 If the first call returns EDITOR_UNAVAILABLE, check that Godot is open with the plugin enabled and that the MCP server is using the same project. If a write returns PROJECT_BUSY, inspect task_status and task_timeline instead of retrying in a tight loop.
 

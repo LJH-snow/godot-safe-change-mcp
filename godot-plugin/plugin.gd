@@ -114,6 +114,8 @@ var last_project_setting_pending_recovery := false
 var last_project_setting_recovery_phase := ""
 # Snapshots of older applied plans, oldest first; the live last_* fields are the top.
 var applied_stack: Array = []
+# Identifies this editor process; rollback state never survives a restart.
+var editor_session_id := ""
 var empty_applied_state: Dictionary = {}
 var diagnostics := {
     "output": [],
@@ -123,6 +125,7 @@ var diagnostics := {
 
 func _init() -> void:
     empty_applied_state = _capture_applied_state()
+    editor_session_id = Crypto.new().generate_random_bytes(16).hex_encode()
 
 func _enter_tree() -> void:
     _create_dock()
@@ -1109,6 +1112,7 @@ func _editor_context() -> Dictionary:
         },
         "selection": selection,
         "openResources": open_resources,
+        "editorSessionId": editor_session_id,
         "projectSettingRecovery": _project_setting_recovery_status(),
         "run": {
             "status": run_status,
@@ -1570,6 +1574,9 @@ func _apply_change(body: Variant) -> Dictionary:
     if not prepared.is_empty():
         return prepared
     var result := _apply_change_on_stack(body)
+    var result_body: Dictionary = result["body"]
+    if bool(result_body.get("ok", false)) and typeof(result_body.get("report")) == TYPE_DICTIONARY:
+        result_body["report"]["editorSessionId"] = editor_session_id
     _release_change_lock()
     return result
 
@@ -2540,8 +2547,10 @@ func _atomic_replace_script(script_path: String, content: String, operation_id: 
     return {}
 
 func _validate_rollback_request(request_body: Dictionary) -> Dictionary:
-    if not _has_exact_keys(request_body, ["planId", "expectedRevision"], ["expectedFileRevision", "projectRoot"]):
+    if not _has_exact_keys(request_body, ["planId", "expectedRevision"], ["expectedFileRevision", "projectRoot", "editorSessionId"]):
         return _failure("VALIDATION_FAILED", "The rollback request contains unsupported or missing fields.")
+    if request_body.has("editorSessionId") and (typeof(request_body["editorSessionId"]) != TYPE_STRING or not _is_safe_plan_id(String(request_body["editorSessionId"]))):
+        return _failure("VALIDATION_FAILED", "editorSessionId contains unsupported characters.")
     if not _is_safe_plan_id(String(request_body.get("planId", ""))):
         return _failure("VALIDATION_FAILED", "planId contains unsupported characters.")
     if typeof(request_body.get("expectedRevision")) != TYPE_STRING or String(request_body["expectedRevision"]) == "":
@@ -2570,6 +2579,14 @@ func _dispatch_rollback_change(body: Variant) -> Dictionary:
 
     var plan_id := String(request_body.get("planId", ""))
     var expected_revision := String(request_body.get("expectedRevision", ""))
+    var applied_session_id := String(request_body.get("editorSessionId", ""))
+    if applied_session_id != "" and applied_session_id != editor_session_id and not _applied_plan_ids().has(plan_id):
+        return _failure(
+            "EDITOR_SESSION_ENDED",
+            "The plan was applied in an editor session that has ended, so its rollback state is gone; accept it or make a new change plan to revert it.",
+            409,
+            {"planId": plan_id, "appliedSessionId": applied_session_id, "currentSessionId": editor_session_id},
+        )
     if last_applied_kind == "project_setting":
         if plan_id == "" or plan_id != last_applied_plan_id:
             return _failure("PLAN_NOT_APPLIED", "The requested plan is not the latest applied plan.")

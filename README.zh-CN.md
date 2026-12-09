@@ -141,7 +141,7 @@ Inspector 只用于本地开发、手工验收和演示；CI 和生产入口不�
 6. 需要撤销时调用 <code>rollback_scene_change</code>；revision 不一致时系统会拒绝覆盖用户修改。
 7. 变更验证通过后调用 <code>accept_scene_change</code> 定稿。
 
-已应用的计划会入栈，多步修改（创建节点 → 设置属性 → 挂载脚本）可以逐个计划 apply，不必先撤销前一步。Rollback 按后进先出执行：只能撤销最近一次应用的计划，较新的计划撤销后较旧的计划才重新可撤销。<code>accept_scene_change</code> 会把指定计划及所有更早的已应用计划定稿，并释放编辑器中的回滚状态；更新的计划仍可撤销。每个项目最多保留 20 个已应用但未 accept 的计划。计划与已应用栈持久化在 MCP 状态目录（<code>GODOT_SAFE_CHANGE_STATE_DIR</code>，默认 <code>~/.godot-safe-change-mcp</code>），MCP 服务重启后已确认、已应用的计划仍然有效；但 rollback 仍需同一个编辑器会话，因为 Godot UndoRedo 历史保存在编辑器中。过期的计划记录会自动清理：已 accept 或已回滚的计划保留 <code>GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS</code> 天（默认 7 天），未应用的预览和确认保留其 4 倍时间，已应用的计划及仍在已应用栈中的计划永不清理；设为 <code>0</code> 可关闭清理。
+已应用的计划会入栈，多步修改（创建节点 → 设置属性 → 挂载脚本）可以逐个计划 apply，不必先撤销前一步。Rollback 按后进先出执行：只能撤销最近一次应用的计划，较新的计划撤销后较旧的计划才重新可撤销。<code>accept_scene_change</code> 会把指定计划及所有更早的已应用计划定稿，并释放编辑器中的回滚状态；更新的计划仍可撤销。每个项目最多保留 20 个已应用但未 accept 的计划。计划与已应用栈持久化在 MCP 状态目录（<code>GODOT_SAFE_CHANGE_STATE_DIR</code>，默认 <code>~/.godot-safe-change-mcp</code>），MCP 服务重启后已确认、已应用的计划仍然有效；但 rollback 仍需同一个编辑器会话，因为 Godot UndoRedo 历史保存在编辑器中。编辑器重启后，对此前计划的 rollback 会返回 <code>EDITOR_SESSION_ENDED</code>，不会改动项目；此时可以用 <code>accept_scene_change</code> 定稿，或预览一个新计划来撤销它。过期的计划记录会自动清理：已 accept 或已回滚的计划保留 <code>GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS</code> 天（默认 7 天），未应用的预览和确认保留其 4 倍时间，已应用的计划及仍在已应用栈中的计划永不清理；设为 <code>0</code> 可关闭清理。
 
 ## 工作流
 

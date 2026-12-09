@@ -4,6 +4,7 @@ All notable changes to Godot Safe Change MCP will be documented here.
 
 ## Unreleased
 
+- Rollback after an editor restart now fails clearly: each editor process reports a random editorSessionId in editor context and apply reports, plans remember the session that applied them, and rolling back a plan from an ended session returns EDITOR_SESSION_ENDED (with the applied and current session ids) without touching the project instead of a REVISION_CONFLICT or PLAN_NOT_APPLIED. accept_scene_change still finalizes such plans. Plans applied by older plugins without session ids keep the previous behavior, and pending project-setting recovery, which is journaled across restarts, is not affected.
 - Persisted change plans are now pruned automatically: accepted and rolled-back plan records older than GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS (default 7) are removed, unapplied previews and confirmations are kept four times as long, and applied plans or ids still on the applied stack are never removed. Corrupted records and abandoned temporary files are cleaned up too. Pruning runs after a preview at most once every ten minutes per project, never blocks the preview, and is disabled with 0.
 
 ## 1.4.0 - 2026-12-09

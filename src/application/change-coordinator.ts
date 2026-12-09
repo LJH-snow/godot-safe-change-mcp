@@ -1198,6 +1198,7 @@ export class ChangeCoordinator {
       storedPlan.recoveryRequired = false;
       storedPlan.appliedRevision = report.revision;
       storedPlan.appliedFileRevision = report.fileRevision;
+      storedPlan.appliedEditorSessionId = report.editorSessionId;
       await this.planStore.save(projectRoot, storedPlan);
       await this.planStore.writeAppliedStack(projectRoot, [...appliedStack, storedPlan.plan.planId]);
       return report;
@@ -1264,6 +1265,25 @@ export class ChangeCoordinator {
     const context = isProjectSettingOperation
       ? await this.requireConnectedBridge(storedPlan.plan.projectRoot)
       : await this.requireConnectedContext(storedPlan.plan.projectRoot);
+    // Pending project-setting recovery is journaled by the plugin and survives a
+    // restart, so only a plain applied plan loses its rollback state.
+    if (
+      storedPlan.appliedEditorSessionId !== undefined &&
+      context.editorSessionId !== undefined &&
+      context.editorSessionId !== storedPlan.appliedEditorSessionId &&
+      !storedPlan.recoveryRequired
+    ) {
+      throw new DomainError(
+        ERROR_CODES.EDITOR_SESSION_ENDED,
+        "The plan was applied in an editor session that has ended, so the editor no longer holds its rollback state. " +
+          "Accept it with accept_scene_change, or preview a new change plan that reverts it.",
+        {
+          planId: storedPlan.plan.planId,
+          appliedEditorSessionId: storedPlan.appliedEditorSessionId,
+          currentEditorSessionId: context.editorSessionId,
+        },
+      );
+    }
     if (!isProjectSettingOperation && context.revision !== storedPlan.appliedRevision) {
       throw new DomainError(
         ERROR_CODES.REVISION_CONFLICT,
@@ -1335,6 +1355,10 @@ export class ChangeCoordinator {
         planId: storedPlan.plan.planId,
         expectedRevision: rollbackExpectedRevision,
         expectedFileRevision: rollbackExpectedFileRevision,
+        // Older plugins reject unknown rollback fields, so only send what they produced.
+        ...(storedPlan.appliedEditorSessionId === undefined
+          ? {}
+          : { editorSessionId: storedPlan.appliedEditorSessionId }),
       });
       storedPlan.state = "rolled_back";
       storedPlan.recoveryRequired = false;
