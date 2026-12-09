@@ -153,13 +153,13 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 
 基线：`main` @ `d8b9b30`，npm `latest = 1.5.0`。自主执行规则（第 1 节）不变；本轮只做不扩大写入面的改进。
 
-### Phase 49：本地 package smoke 不受外层 npm 配置影响
+### Phase 49：本地 package smoke 不受外层 npm 配置影响 ✅ `242d5b4`（#68）
 
 - **根因**：`npm run -s package:check` 时，外层 npm 把用户全局 npmrc 的 `allow-scripts` 以 `npm_config_allow_scripts` 环境变量传给 `scripts/package-smoke.mjs` 里嵌套的 `npm install`，触发 `EALLOWSCRIPTS`；`-s` 又以 `npm_config_loglevel=silent` 传下去，错误文本被吞掉，脚本按文本识别 `EALLOWSCRIPTS` 的回退分支因此失效，表现为“静默失败”。CI 没有这项配置，所以不受影响。
 - **修复**：嵌套的 `npm pack` / `npm install` 使用剔除了 `npm_config_*`、`npm_package_*`、`npm_lifecycle_*` 的环境，使消费者安装只取决于 npmrc 文件，与外层是否经过 `npm run`、是否带 `-s` 无关；保留现有 `EALLOWSCRIPTS` 回退。
 - **验证**：本机 `npm run -s package:check`、`npm run package:check`、`node scripts/package-smoke.mjs` 均通过；CI 包边界 job 通过。
 
-### Phase 50：只读工具 `list_applied_plans`
+### Phase 50：只读工具 `list_applied_plans` ✅ `0423577`（#69）
 
 - **问题**：已应用计划栈只存在于 MCP 状态目录，Agent 无法查询。MCP 或编辑器重启后，Agent 不知道哪些计划仍处于 applied、顺序如何、哪个可以回滚，只能靠试错（例如收到 `EDITOR_SESSION_ENDED` 才知道会话已变）。
 - **做法**：新增只读工具 `list_applied_plans({ projectRoot })`，按栈顺序（最旧在前）返回每个计划的 `planId`、`reason`、操作 `kind`、`appliedRevision`、`appliedEditorSessionId`、`recoveryRequired`，以及：
@@ -169,7 +169,7 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 - 工具注解：readOnly、idempotent、非 destructive；登记到能力资源与 tool-contracts 测试；不新增插件路由。
 - **测试**：单元测试覆盖顺序、栈顶判定、会话结束、编辑器离线、recovery、空栈；runtime smoke 在计划栈阶段断言列表与 `rollbackAvailable`。
 
-### Phase 51：coordinator 文件 revision 分派整理（行为不变）
+### Phase 51：coordinator 文件 revision 分派整理（行为不变）✅ `952b734`（#70）
 
 - `rollbackChangeCore` 中“是否属于文件类操作”和“按操作读取快照”是两段长条件链，新增文件类操作时容易漏改。把它们收敛为一个按 `kind` 返回快照读取函数的映射，apply 与 rollback 共用。
 - 只做等价重构：现有 167+ 项测试和 runtime smoke 不改断言即可通过。若改动会触及行为，则放弃本阶段并在 `progress.md` 说明。
