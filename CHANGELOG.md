@@ -4,7 +4,7 @@ All notable changes to Godot Safe Change MCP will be documented here.
 
 ## Unreleased
 
-- Nothing yet.
+- Persisted change plans are now pruned automatically: accepted and rolled-back plan records older than GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS (default 7) are removed, unapplied previews and confirmations are kept four times as long, and applied plans or ids still on the applied stack are never removed. Corrupted records and abandoned temporary files are cleaned up too. Pruning runs after a preview at most once every ten minutes per project, never blocks the preview, and is disabled with 0.
 
 ## 1.4.0 - 2026-12-09
 

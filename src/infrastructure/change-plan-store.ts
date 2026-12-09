@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -31,6 +31,56 @@ export function isSafePlanId(planId: string): boolean {
   return SAFE_PLAN_ID.test(planId);
 }
 
+export const DEFAULT_PLAN_RETENTION_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Unapplied plans may still belong to a paused task, so they get a longer window.
+const UNAPPLIED_RETENTION_FACTOR = 4;
+const TEMPORARY_FILE_RETENTION_MS = 60 * 60 * 1000;
+
+/**
+ * Reads GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS. `0` disables pruning; anything
+ * that is not a non-negative integer falls back to the default.
+ */
+export function resolvePlanRetentionDays(value: string | undefined): number {
+  if (value === undefined || !/^\d+$/.test(value.trim())) {
+    return DEFAULT_PLAN_RETENTION_DAYS;
+  }
+  return Number.parseInt(value.trim(), 10);
+}
+
+export interface PlanPruneOptions {
+  /** Retention for accepted and rolled-back plans; unapplied plans keep 4x as long. */
+  retentionDays: number;
+  now: number;
+}
+
+export interface PlanPruneResult {
+  removedPlanIds: string[];
+}
+
+/**
+ * Decides whether a plan record may be removed. Applied plans and anything on
+ * the applied stack are never pruned because rollback and accept still need them.
+ */
+export function isPlanExpired(
+  state: PlanState | null,
+  ageMs: number,
+  retentionDays: number,
+): boolean {
+  const terminalRetentionMs = retentionDays * DAY_MS;
+  switch (state) {
+    case "applied":
+      return false;
+    case "preview":
+    case "confirmed":
+      return ageMs > terminalRetentionMs * UNAPPLIED_RETENTION_FACTOR;
+    case "accepted":
+    case "rolled_back":
+    case null:
+      return ageMs > terminalRetentionMs;
+  }
+}
+
 /**
  * Stores change plans and the per-project stack of applied plan ids. The
  * applied stack is ordered oldest first; only its last entry may be rolled back.
@@ -40,11 +90,16 @@ export interface ChangePlanStore {
   save(projectRoot: string, storedPlan: StoredPlan): Promise<void>;
   readAppliedStack(projectRoot: string): Promise<string[]>;
   writeAppliedStack(projectRoot: string, planIds: string[]): Promise<void>;
+  /** Removes expired plan records; `retentionDays: 0` disables pruning. */
+  prune(projectRoot: string, options: PlanPruneOptions): Promise<PlanPruneResult>;
 }
 
 export class InMemoryChangePlanStore implements ChangePlanStore {
   private readonly plans = new Map<string, StoredPlan>();
+  private readonly savedAt = new Map<string, number>();
   private readonly stacks = new Map<string, string[]>();
+
+  constructor(private readonly clock: () => number = Date.now) {}
 
   async load(projectRoot: string, planId: string): Promise<StoredPlan | null> {
     const stored = this.plans.get(projectRoot + "\0" + planId);
@@ -52,7 +107,9 @@ export class InMemoryChangePlanStore implements ChangePlanStore {
   }
 
   async save(projectRoot: string, storedPlan: StoredPlan): Promise<void> {
-    this.plans.set(projectRoot + "\0" + storedPlan.plan.planId, structuredClone(storedPlan));
+    const key = projectRoot + "\0" + storedPlan.plan.planId;
+    this.plans.set(key, structuredClone(storedPlan));
+    this.savedAt.set(key, this.clock());
   }
 
   async readAppliedStack(projectRoot: string): Promise<string[]> {
@@ -61,6 +118,28 @@ export class InMemoryChangePlanStore implements ChangePlanStore {
 
   async writeAppliedStack(projectRoot: string, planIds: string[]): Promise<void> {
     this.stacks.set(projectRoot, [...planIds]);
+  }
+
+  async prune(projectRoot: string, options: PlanPruneOptions): Promise<PlanPruneResult> {
+    if (options.retentionDays <= 0) {
+      return { removedPlanIds: [] };
+    }
+    const prefix = projectRoot + "\0";
+    const protectedIds = new Set(this.stacks.get(projectRoot) ?? []);
+    const removedPlanIds: string[] = [];
+    for (const [key, stored] of this.plans) {
+      const planId = key.slice(prefix.length);
+      if (!key.startsWith(prefix) || protectedIds.has(planId)) {
+        continue;
+      }
+      const ageMs = options.now - (this.savedAt.get(key) ?? options.now);
+      if (isPlanExpired(stored.state, ageMs, options.retentionDays)) {
+        this.plans.delete(key);
+        this.savedAt.delete(key);
+        removedPlanIds.push(planId);
+      }
+    }
+    return { removedPlanIds: removedPlanIds.sort() };
   }
 }
 
@@ -127,6 +206,79 @@ export class FileChangePlanStore implements ChangePlanStore {
       "applied-stack.json",
       JSON.stringify({ schemaVersion: "0.1", planIds }, null, 2),
     );
+  }
+
+  async prune(projectRoot: string, options: PlanPruneOptions): Promise<PlanPruneResult> {
+    if (options.retentionDays <= 0) {
+      return { removedPlanIds: [] };
+    }
+    const directory = this.plansDirectory(projectRoot);
+    let entries: string[];
+    try {
+      entries = await readdir(directory);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        return { removedPlanIds: [] };
+      }
+      throw error;
+    }
+    const protectedIds = new Set(await this.readAppliedStack(projectRoot));
+    const removedPlanIds: string[] = [];
+    for (const entry of entries) {
+      const filePath = path.join(directory, entry);
+      if (entry.startsWith(".") && entry.endsWith(".tmp")) {
+        const modifiedAt = await this.modifiedAt(filePath);
+        if (modifiedAt !== null && options.now - modifiedAt > TEMPORARY_FILE_RETENTION_MS) {
+          await this.unlinkIfUnchanged(filePath, modifiedAt);
+        }
+        continue;
+      }
+      if (!entry.endsWith(".json") || entry === "applied-stack.json") {
+        continue;
+      }
+      const planId = entry.slice(0, -".json".length);
+      if (!isSafePlanId(planId) || protectedIds.has(planId)) {
+        continue;
+      }
+      const modifiedAt = await this.modifiedAt(filePath);
+      if (modifiedAt === null) {
+        continue;
+      }
+      const stored = await this.load(projectRoot, planId);
+      if (isPlanExpired(stored?.state ?? null, options.now - modifiedAt, options.retentionDays)
+        && (await this.unlinkIfUnchanged(filePath, modifiedAt))) {
+        removedPlanIds.push(planId);
+      }
+    }
+    return { removedPlanIds: removedPlanIds.sort() };
+  }
+
+  private async modifiedAt(filePath: string): Promise<number | null> {
+    try {
+      return (await stat(filePath)).mtimeMs;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  // A concurrent save renames a fresh file into place; skip the unlink when the
+  // record changed after it was judged expired.
+  private async unlinkIfUnchanged(filePath: string, expectedModifiedAt: number): Promise<boolean> {
+    if ((await this.modifiedAt(filePath)) !== expectedModifiedAt) {
+      return false;
+    }
+    try {
+      await unlink(filePath);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        return false;
+      }
+      throw error;
+    }
   }
 
   private plansDirectory(projectRoot: string): string {

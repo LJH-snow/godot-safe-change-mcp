@@ -44,6 +44,7 @@ import {
 } from "../infrastructure/project-lease-store.js";
 import {
   InMemoryChangePlanStore,
+  resolvePlanRetentionDays,
   isSafePlanId,
   type ChangePlanStore,
   type StoredPlan,
@@ -76,15 +77,60 @@ export interface RunCurrentSceneInput {
   timeoutMs?: number;
 }
 
+export const PLAN_PRUNE_INTERVAL_MS = 10 * 60 * 1000;
+
+export interface ChangeCoordinatorOptions {
+  /** Retention for accepted and rolled-back plans; 0 disables pruning. */
+  planRetentionDays?: number;
+  planPruneIntervalMs?: number;
+  now?: () => number;
+}
+
 export class ChangeCoordinator {
   private readonly auditLog: OperationAuditEntry[] = [];
+  private readonly lastPlanPruneAt = new Map<string, number>();
+  private readonly planRetentionDays: number;
+  private readonly planPruneIntervalMs: number;
+  private readonly now: () => number;
 
   constructor(
     private readonly bridge: GodotBridge,
     private readonly auditStore: OperationAuditStore = new InMemoryOperationAuditStore(),
     private readonly leaseStore: ProjectLeaseStore = new InMemoryProjectLeaseStore(),
     private readonly planStore: ChangePlanStore = new InMemoryChangePlanStore(),
-  ) {}
+    options: ChangeCoordinatorOptions = {},
+  ) {
+    this.planRetentionDays = options.planRetentionDays
+      ?? resolvePlanRetentionDays(process.env.GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS);
+    this.planPruneIntervalMs = options.planPruneIntervalMs ?? PLAN_PRUNE_INTERVAL_MS;
+    this.now = options.now ?? Date.now;
+  }
+
+  /**
+   * Prunes expired plan records at most once per interval per project. Returns
+   * null when pruning is disabled or throttled. Failures never affect callers.
+   */
+  async prunePlansIfDue(projectRoot: string): Promise<string[] | null> {
+    if (this.planRetentionDays <= 0) {
+      return null;
+    }
+    const now = this.now();
+    const lastPruneAt = this.lastPlanPruneAt.get(projectRoot);
+    if (lastPruneAt !== undefined && now - lastPruneAt < this.planPruneIntervalMs) {
+      return null;
+    }
+    this.lastPlanPruneAt.set(projectRoot, now);
+    try {
+      const result = await this.planStore.prune(projectRoot, { retentionDays: this.planRetentionDays, now });
+      return result.removedPlanIds;
+    } catch (error) {
+      console.warn(
+        "godot-safe-change-mcp: plan retention pruning failed: "
+          + (error instanceof Error ? error.message : String(error)),
+      );
+      return null;
+    }
+  }
 
   getProjectLeaseStore(): ProjectLeaseStore {
     return this.leaseStore;
@@ -1036,6 +1082,7 @@ export class ChangeCoordinator {
     });
 
     await this.planStore.save(projectRoot, { plan, state: "preview" });
+    void this.prunePlansIfDue(projectRoot);
     return plan;
   }
 
