@@ -1,0 +1,16 @@
+{
+  "version": "1.5.0",
+  "tag": "v1.5.0",
+  "commit": "0bfe30742d1c785e15c88693b2015f0c89cb3a80",
+  "ciRunUrl": "https://github.com/LJH-snow/godot-safe-change-mcp/actions/runs/48324005235",
+  "ciJobs": [
+    "check",
+    "npm package boundary",
+    "Godot 4.5.1 runtime",
+    "Godot 4.7.2 runtime"
+  ],
+  "artifacts": {
+    "starter": "examples/starter/README.md",
+    "demo": "docs/assets/mcp-safe-change-demo.gif"
+  }
+}
