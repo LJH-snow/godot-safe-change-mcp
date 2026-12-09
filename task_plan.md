@@ -524,12 +524,16 @@
 - [x] 文档：README 三语计划栈段落补充保留规则，`.env.example` 新增 `GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS=7`，CHANGELOG Unreleased 新增条目。
 - [x] feature branch PR #61 CI run `48310511987` 四项 required checks（check、npm package boundary、Godot 4.5.1 runtime、Godot 4.7.2 runtime）全部通过，并以 merge commit `661edfcf13d47afc62e2c6613a712f24fdf32662` 合入 protected `main`。
 
-## Phase 47 — 编辑器重启后回滚：设计调研
+## Phase 47 — 编辑器重启后回滚：设计调研与方案 D
 
-状态：awaiting decision
+状态：in_progress
 
 - [x] 设计文档 `docs/design/persistent-rollback.md`：梳理场景类（EditorUndoRedo、插件不保存场景、指纹不含 group/signal/unique name）、文件类（内存原文 + file revision）、项目设置（已有 recovery journal）三类回滚依据；评估方案 D（`EDITOR_SESSION_ENDED` 明确报告）、A（文件类持久 journal，需配套“仅放弃栈顶”语义）、B（场景类反向操作合成），否决 `.tscn` 字节快照。
-- [ ] 等待用户决定实施范围（D / D+A / D+A+B 首批）；决定前不修改实现。
+- [x] 用户决定先做方案 D（2026-12-09）。A、B 保持未决，不实施。
+- [x] 插件：每个编辑器进程启动时生成随机 `editorSessionId`（16 字节 hex），在 `/v1/context` 与每个 apply report 中返回；rollback 请求可选携带 `editorSessionId`（安全字符校验），当它指向已结束会话且本编辑器不持有该计划时返回 `EDITOR_SESSION_ENDED`（409，含 appliedSessionId/currentSessionId），不改动项目。
+- [x] MCP：新增错误码 `EDITOR_SESSION_ENDED`；StoredPlan 记录 `appliedEditorSessionId`；rollback 在 revision 检查前比对会话，会话已结束时直接报错并引导 `accept_scene_change`，不调用插件；pending project-setting recovery（由 journal 跨重启保留）不受影响；旧插件未返回会话 id 时不发送该字段，保持原行为。
+- [x] 测试：applied-plan-stack 新增 2 项（重启后 `EDITOR_SESSION_ENDED` 且不调用插件 rollback、accept 仍定稿、新会话正常 apply/rollback；无会话 id 的旧插件路径不发送字段）；167 项测试通过。runtime smoke 新增重启阶段：真实停止并重启 fixture 编辑器，验证会话 id 变化、未保存的场景修改消失、MCP rollback 返回 `EDITOR_SESSION_ENDED`、直连插件 rollback 返回 409 且 revision 不变、accept 成功；本机 Godot 4.7.2 全量 smoke 通过。
+- [ ] feature branch 四项 required checks 通过后以 merge commit 合入 protected `main`，再写回 PR/run/merge evidence。
 
 ## 完成定义
 

@@ -526,3 +526,10 @@
 - 新增 `docs/design/persistent-rollback.md`：编辑器重启后插件内存中的 `last_*`、栈快照与 UndoRedo 位置全部丢失，rollback 只能返回 `PLAN_NOT_APPLIED`，accept 是唯一出口。
 - 推荐：先做 D（插件会话 id + `EDITOR_SESSION_ENDED`，约 0.5–1 天）；A（文件类持久 journal，约 2–3 天）需同时决定“仅放弃栈顶”的新语义，否则混合栈中价值有限；B（场景类反向操作，约 5–8 天）暂缓。
 - 按执行计划在此停下，等待用户决策。
+
+## 2026-12-09 Phase 47 方案 D：EDITOR_SESSION_ENDED
+
+- 用户选择先做方案 D。插件为每个编辑器进程生成 `editorSessionId` 并在 context 与 apply report 中返回；MCP 记录应用计划时的会话，编辑器重启后 rollback 直接返回 `EDITOR_SESSION_ENDED`（含应用与当前会话 id），不再出现含糊的 `REVISION_CONFLICT` / `PLAN_NOT_APPLIED`，并引导 `accept_scene_change`。
+- 兼容：旧插件不返回会话 id 时 MCP 不发送该字段（旧插件会拒绝未知 rollback 字段）；pending project-setting recovery 由 journal 跨重启保留，不受会话检查影响。
+- 本地验证：167 项测试（新增 2 项）、typecheck、build、package smoke、release:check、`git diff --check`；本机 Godot 4.7.2 全量 runtime smoke 通过，新增阶段真实重启 fixture 编辑器。
+- 保留边界：重启后仍不能 rollback（方案 A/B 未实施）；会话 id 只用于诊断与拒绝，不是认证凭据；不构成完整安全审计。

@@ -129,7 +129,7 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 - README 三语环境变量表、CHANGELOG Unreleased、`task_plan.md`、`progress.md`。
 - 本地门禁（不改插件，Godot smoke 可选，CI 会跑）→ PR → 合并 → 证据 PR。
 
-## 5. Phase 47：编辑器重启后的回滚（设计调研，需要用户决策）📝 设计见 `docs/design/persistent-rollback.md`，等待决策
+## 5. Phase 47：编辑器重启后的回滚（设计调研，需要用户决策）📝 设计见 `docs/design/persistent-rollback.md`；用户选择方案 D，实施中
 
 **问题**：插件的回滚依赖同一编辑器会话中的 UndoRedo 与内存里的 `last_*` 快照。编辑器重启后，已应用的计划只能 accept，不能 rollback。
 

@@ -12,6 +12,7 @@ export const storedPlanSchema = z.object({
   state: planStateSchema,
   appliedRevision: z.string().optional(),
   appliedFileRevision: z.string().optional(),
+  appliedEditorSessionId: z.string().min(1).optional(),
   recoveryRequired: z.boolean().optional(),
 });
 

@@ -2844,6 +2844,53 @@ try {
   }));
   assert.ok(history.operations.length >= 9);
   stage("operation history complete");
+
+  stage("exercise editor restart rollback boundary");
+  const sessionContext = await readEditorContext(fixtureRoot);
+  assert.match(sessionContext.editorSessionId ?? "", /^[0-9a-f]{32}$/);
+  const sessionPlan = await previewConfirmApply(fixtureRoot, "Session: create a node, then restart the editor without saving.", {
+    kind: "scene.create_node", parentPath: ".", nodeName: "CiSessionMarker", nodeType: "Node2D",
+  });
+  assert.equal(sessionPlan.applied.editorSessionId, sessionContext.editorSessionId);
+  assert.ok(sceneNode(await readEditorContext(fixtureRoot), "CiSessionMarker"));
+  await stopProcess(godotProcess);
+  godotOutputRef.value += "\n--- editor restarted by smoke ---\n";
+  godotProcess = spawn(
+    godotBinary,
+    ["--editor", "--headless", "--path", fixtureRoot, "--scene", "res://main.tscn"],
+    {
+      cwd: fixtureRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    },
+  );
+  capture(godotProcess, godotOutputRef);
+  const restartedContext = await waitForEditor(fixtureRoot, godotOutputRef);
+  assert.match(restartedContext.editorSessionId ?? "", /^[0-9a-f]{32}$/);
+  assert.notEqual(restartedContext.editorSessionId, sessionContext.editorSessionId);
+  assert.equal(sceneNode(restartedContext, "CiSessionMarker"), undefined, "the unsaved scene edit does not survive the restart");
+  await expectToolError("rollback_scene_change", {
+    projectRoot: fixtureRoot,
+    planId: sessionPlan.plan.planId,
+  }, /EDITOR_SESSION_ENDED[\s\S]*accept_scene_change/);
+  const directSessionRollback = await bridgeRequest("/v1/changes/rollback", {
+    projectRoot: restartedContext.projectRoot,
+    planId: sessionPlan.plan.planId,
+    expectedRevision: sessionPlan.applied.revision,
+    editorSessionId: sessionContext.editorSessionId,
+  });
+  assert.equal(directSessionRollback.status, 409);
+  assert.equal(directSessionRollback.body.error.code, "EDITOR_SESSION_ENDED");
+  assert.equal(directSessionRollback.body.error.details.currentSessionId, restartedContext.editorSessionId);
+  assert.equal((await readEditorContext(fixtureRoot)).revision, restartedContext.revision);
+  const sessionAccept = structured(await request("tools/call", {
+    name: "accept_scene_change",
+    arguments: { projectRoot: fixtureRoot, planId: sessionPlan.plan.planId },
+  }));
+  assert.equal(sessionAccept.status, "accepted");
+  assert.ok(sessionAccept.acceptedPlanIds.includes(sessionPlan.plan.planId));
+  assert.deepEqual(sessionAccept.editorReleasedPlanIds, []);
+  stage("editor restart rollback boundary complete");
   console.log("Godot runtime smoke passed");
 } catch (error) {
   console.error("Godot output:\n" + godotOutputRef.value);
