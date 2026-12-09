@@ -2,7 +2,7 @@
   "version": "1.4.0",
   "tag": "v1.4.0",
   "commit": "96cebfdf9b08ca8c545e23ceeaba13eecac50cd5",
-  "ciRunUrl": "https://github.com/LJH-snow/godot-safe-change-mcp/actions/runs/48306712882",
+  "ciRunUrl": "https://github.com/LJH-snow/godot-safe-change-mcp/actions/runs/48306935269",
   "ciJobs": [
     "check",
     "npm package boundary",
