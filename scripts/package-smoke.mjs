@@ -7,6 +7,16 @@ import { pathToFileURL } from "node:url";
 const repositoryRoot = process.cwd();
 const packageJson = JSON.parse(await readFile(path.join(repositoryRoot, "package.json"), "utf8"));
 let consumerRoot = await mkdtemp(path.join(tmpdir(), "godot-safe-change-package-"));
+// `npm run` exports its own settings (for example npm_config_allow_scripts from a
+// global npmrc, or npm_config_loglevel=silent for `-s`) to child processes. Drop
+// them so the nested pack and install depend only on npmrc files, not on how
+// this script was launched. Uppercase NPM_CONFIG_* set deliberately (as CI does)
+// is kept.
+const nestedNpmEnvironment = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => !key.startsWith("npm_config_") && !key.startsWith("npm_package_") && !key.startsWith("npm_lifecycle_"),
+  ),
+);
 let extractedPackageRoot;
 let tarballPath;
 
@@ -14,6 +24,7 @@ try {
   const packOutput = execFileSync("npm", ["pack", "--json"], {
     cwd: repositoryRoot,
     encoding: "utf8",
+    env: nestedNpmEnvironment,
   });
   const jsonStart = packOutput.indexOf("[\n  {");
   if (jsonStart < 0) {
@@ -65,6 +76,7 @@ try {
   const install = spawnSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarballPath], {
     cwd: consumerRoot,
     encoding: "utf8",
+    env: nestedNpmEnvironment,
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (install.status !== 0) {

@@ -1,6 +1,6 @@
-# 执行计划：v1.4.0 发布与计划栈后续
+# 执行计划：v1.4.0 发布与计划栈后续（第二轮见第 7 节）
 
-更新日期：2026-12-09
+更新日期：2026-12-09（第二轮追加于同日，v1.5.0 发布之后）
 适用基线：`main` @ `4b92f9e`（Phase 41–44 已合并，npm `latest = 1.3.0`）
 
 本文件是 Agent 自主执行的依据。用户说“按 EXECUTION_PLAN 执行”后，Agent 按阶段顺序推进，除下文“必须停下的情况”外不再逐步确认。每个阶段开始时在 `task_plan.md` 追加对应 Phase（状态 `in_progress`），结束时写回证据并标记 `complete`，`progress.md` 同步追加当日条目。
@@ -148,3 +148,35 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 - PR 的 CI 四项全绿，已用 merge commit 合入 `main`。
 - 证据 PR 已合并：`task_plan.md` 对应 Phase 为 `complete`，`docs/SMOKE_EVIDENCE.md` 记录 PR 号、run、merge commit（纯文档阶段可只更新 `task_plan.md` 和 `progress.md`）。
 - 本地 `main` 已同步到最新的 `origin/main`。
+
+## 7. 第二轮（v1.5.0 之后，用户说“你可以继续完善了”）
+
+基线：`main` @ `d8b9b30`，npm `latest = 1.5.0`。自主执行规则（第 1 节）不变；本轮只做不扩大写入面的改进。
+
+### Phase 49：本地 package smoke 不受外层 npm 配置影响
+
+- **根因**：`npm run -s package:check` 时，外层 npm 把用户全局 npmrc 的 `allow-scripts` 以 `npm_config_allow_scripts` 环境变量传给 `scripts/package-smoke.mjs` 里嵌套的 `npm install`，触发 `EALLOWSCRIPTS`；`-s` 又以 `npm_config_loglevel=silent` 传下去，错误文本被吞掉，脚本按文本识别 `EALLOWSCRIPTS` 的回退分支因此失效，表现为“静默失败”。CI 没有这项配置，所以不受影响。
+- **修复**：嵌套的 `npm pack` / `npm install` 使用剔除了 `npm_config_*`、`npm_package_*`、`npm_lifecycle_*` 的环境，使消费者安装只取决于 npmrc 文件，与外层是否经过 `npm run`、是否带 `-s` 无关；保留现有 `EALLOWSCRIPTS` 回退。
+- **验证**：本机 `npm run -s package:check`、`npm run package:check`、`node scripts/package-smoke.mjs` 均通过；CI 包边界 job 通过。
+
+### Phase 50：只读工具 `list_applied_plans`
+
+- **问题**：已应用计划栈只存在于 MCP 状态目录，Agent 无法查询。MCP 或编辑器重启后，Agent 不知道哪些计划仍处于 applied、顺序如何、哪个可以回滚，只能靠试错（例如收到 `EDITOR_SESSION_ENDED` 才知道会话已变）。
+- **做法**：新增只读工具 `list_applied_plans({ projectRoot })`，按栈顺序（最旧在前）返回每个计划的 `planId`、`reason`、操作 `kind`、`appliedRevision`、`appliedEditorSessionId`、`recoveryRequired`，以及：
+  - `rollbackAvailable`：仅栈顶，且（无会话 id，或会话与当前编辑器一致，或处于 recovery）时为 true；
+  - `blockedReason`：`not_latest`、`editor_session_ended`、`editor_unavailable` 之一，或 null。
+  编辑器不可用时仍返回列表（会话判断标为 `editor_unavailable`），不报错。
+- 工具注解：readOnly、idempotent、非 destructive；登记到能力资源与 tool-contracts 测试；不新增插件路由。
+- **测试**：单元测试覆盖顺序、栈顶判定、会话结束、编辑器离线、recovery、空栈；runtime smoke 在计划栈阶段断言列表与 `rollbackAvailable`。
+
+### Phase 51：coordinator 文件 revision 分派整理（行为不变）
+
+- `rollbackChangeCore` 中“是否属于文件类操作”和“按操作读取快照”是两段长条件链，新增文件类操作时容易漏改。把它们收敛为一个按 `kind` 返回快照读取函数的映射，apply 与 rollback 共用。
+- 只做等价重构：现有 167+ 项测试和 runtime smoke 不改断言即可通过。若改动会触及行为，则放弃本阶段并在 `progress.md` 说明。
+
+### 需要用户决策的候选（本轮不做）
+
+- 场景保存工具（例如 `save_scene`）：会让插件写 `.tscn`，属于新的写操作类型。
+- 一个计划包含多个操作（批量预览/应用）：改变“一个计划恰好一个操作”的契约与原子性语义。
+- 编辑器重启后回滚的方案 A / B（见 `docs/design/persistent-rollback.md`）。
+- 本地分支 `fix/project-setting-hardening`：本地有一个未合入 `main` 的提交（`f2f31e7`），保留待确认。
