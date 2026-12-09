@@ -514,6 +514,16 @@
 - [x] 发布 PR #58（release head `96cebfdf9b08ca8c545e23ceeaba13eecac50cd5` + provisional manifest）CI run `48306935269` 四项 required checks 全部通过，以 merge commit `66d08b72e6e46b3aaba220c3b93ed3979e9fe300` 合入 protected `main`；tag `v1.4.0` 指向 release head，GitHub Release 已创建；manifest 定稿 PR #59（merge commit `2375351`）把 `ciRunUrl` 指向 run `48306935269`。
 - [x] 用户完成 npm OTP 发布：`+ godot-safe-change-mcp@1.4.0`，`prepublishOnly` 门禁（typecheck、159 项测试、package smoke、release check）在发布过程中通过；registry `latest = 1.4.0`，shasum `a54fc6f9b8015a26d948f369069cec0379334c78`，16 个文件；registry `gitHead` 为 manifest 分支 `cf84327`，与 release head 仅差不进包的 `docs/` 文件。FAQ 安装版本同步为 `1.4.0`。
 
+## Phase 46 — 持久化计划的保留与清理
+
+状态：in_progress
+
+- [x] `ChangePlanStore` 新增 `prune(projectRoot, { retentionDays, now })`，File 与 InMemory 两种实现：accepted/rolled_back 超过 `GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS`（默认 7 天）删除，preview/confirmed 保留 4 倍时间（给暂停中的 task 留余地），`applied` 状态与 `applied-stack.json` 内的 id 永不删除；无法解析的 `*.json` 按 7 天清理，残留 `.*.tmp` 超过 1 小时清理，非安全文件名与其他文件不碰；删除前复核 mtime，避免删掉并发刚保存的记录。
+- [x] `ChangeCoordinator` 在 preview 保存后 fire-and-forget 触发 `prunePlansIfDue`，同一项目每进程每 10 分钟最多一次；清理失败只 `console.warn`，不影响 preview；环境变量非整数回退默认值，`0` 关闭清理；构造函数新增可选 `ChangeCoordinatorOptions`（保留天数、间隔、时钟）。
+- [x] 新增 `tests/plan-retention.test.ts`（6 项：按状态与年龄清理及保护规则、关闭与目录缺失、InMemory 规则一致、节流、失败与关闭不影响 preview、环境变量解析）；165 项测试、typecheck、build、package smoke、release:check、`git diff --check` 通过。未改插件与桥接，不新增 MCP 工具或对外契约。
+- [x] 文档：README 三语计划栈段落补充保留规则，`.env.example` 新增 `GODOT_SAFE_CHANGE_PLAN_RETENTION_DAYS=7`，CHANGELOG Unreleased 新增条目。
+- [ ] feature branch 四项 required checks 通过后以 merge commit 合入 protected `main`，再写回 PR/run/merge evidence。
+
 ## 完成定义
 
 只有在验收标准全部满足、自动化检查通过，并且真实或 fixture Godot 链路有可复现证据后，才将所有阶段标记为 `complete`。
