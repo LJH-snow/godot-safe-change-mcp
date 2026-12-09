@@ -540,3 +540,8 @@
 - 清理已合并分支：远程 21 个已合并分支全部删除（GitHub TLS 间歇失败的分支重试后删除），远程仅剩 `main`；本地删除 20 个已合并分支，保留含未合并提交的本地 `fix/project-setting-hardening`。
 - 发布 PR #65：版本 bump 到 1.5.0（package、lock、plugin.cfg），CHANGELOG 把计划保留清理与 `EDITOR_SESSION_ENDED` 移入 `1.5.0 - 2026-12-09`；CI run `48324324214` 四项全绿，merge commit `44e0fd6`。tag `v1.5.0` → release head `0bfe307`；GitHub Release：https://github.com/LJH-snow/godot-safe-change-mcp/releases/tag/v1.5.0。manifest 定稿 PR #66（merge commit `e991451`）。
 - 用户在同步后的 `main` 上完成 npm OTP 发布；registry `latest = 1.5.0`，shasum `1bb08f8c1d4aec3db077519b7702e9ae191ca86e`，16 个文件，`gitHead` 为 `main` 的 `e991451`。FAQ 安装版本更新为 1.5.0。
+
+## 2026-12-09 第二轮执行计划与 Phase 49
+
+- 用户要求继续完善；`docs/EXECUTION_PLAN.md` 追加第 7 节第二轮：Phase 49（package smoke 环境隔离）、Phase 50（只读 `list_applied_plans`）、Phase 51（coordinator 文件 revision 分派等价整理），并列出需要用户决策的候选（场景保存、多操作计划、重启回滚方案 A/B、本地 `fix/project-setting-hardening` 分支）。
+- Phase 49 定位此前本机“静默失败”的根因：外层 `npm run -s` 把 `npm_config_allow_scripts` 与 `npm_config_loglevel=silent` 传给嵌套 `npm install`，`EALLOWSCRIPTS` 的错误文本被吞掉导致回退分支失效。嵌套 npm 改用剔除这些继承变量的环境后，三种调用方式均通过。

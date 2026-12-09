@@ -543,6 +543,15 @@
 - [x] 发布 PR #65（release head `0bfe30742d1c785e15c88693b2015f0c89cb3a80` + provisional manifest）CI run `48324324214` 四项 required checks 全部通过，以 merge commit `44e0fd63aceb4570958af4ba23bd95670f79fefe` 合入 protected `main`；tag `v1.5.0` 指向 release head，GitHub Release 已创建；manifest 定稿 PR #66（merge commit `e991451`）把 `ciRunUrl` 指向 run `48324324214`。dispatch 到 release head 的 run `48324005235` 因 manifest 尚不存在而在 check job 失败，与 v1.4.0 流程一致。
 - [x] 用户在同步后的 `main` 上完成 npm OTP 发布：`+ godot-safe-change-mcp@1.5.0`，`prepublishOnly` 门禁（typecheck、167 项测试、package smoke、release check）通过；registry `latest = 1.5.0`，shasum `1bb08f8c1d4aec3db077519b7702e9ae191ca86e`，16 个文件，`gitHead` `e991451`（与 release head 仅差不进包的 manifest）。FAQ 安装版本同步为 `1.5.0`。
 
+## Phase 49 — 本地 package smoke 不受外层 npm 配置影响
+
+状态：in_progress
+
+- [x] 根因：`npm run -s package:check` 时外层 npm 以 `npm_config_allow_scripts`（来自用户全局 npmrc）与 `npm_config_loglevel=silent` 环境变量影响嵌套 `npm install`，触发 `EALLOWSCRIPTS` 且错误文本被静默，脚本的文本匹配回退失效；CI 无此配置不受影响。
+- [x] 修复：`scripts/package-smoke.mjs` 的嵌套 `npm pack` / `npm install` 使用剔除小写 `npm_config_*`、`npm_package_*`、`npm_lifecycle_*` 的环境（保留 CI 显式设置的大写 `NPM_CONFIG_*`），保留 `EALLOWSCRIPTS` 回退。
+- [x] 本机 Node 26.4.0 / npm 11.17.0：`npm run -s package:check`、`npm run package:check`、`node scripts/package-smoke.mjs` 三种方式均通过。
+- [ ] feature branch 四项 required checks 通过后以 merge commit 合入 protected `main`。
+
 ## 完成定义
 
 只有在验收标准全部满足、自动化检查通过，并且真实或 fixture Godot 链路有可复现证据后，才将所有阶段标记为 `complete`。
