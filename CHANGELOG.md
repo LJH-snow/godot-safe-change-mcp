@@ -4,11 +4,15 @@ All notable changes to Godot Safe Change MCP will be documented here.
 
 ## Unreleased
 
+- Nothing yet.
+
+## 1.4.0 - 2026-12-09
+
 - Added a per-project applied plan stack and accept_scene_change: a confirmed plan can now be applied while earlier plans stay applied (at most 20 rollbackable plans), rollback is last-in-first-out in both the MCP server and the editor plugin (out-of-order rollback returns OPERATION_REJECTED with latestAppliedPlanId), and accept_scene_change finalizes a plan plus every older applied plan and releases their editor rollback state through POST /v1/changes/accept. Previously a second plan could not be applied until the first was rolled back.
 - Change plans and the applied stack now persist in the MCP state directory (GODOT_SAFE_CHANGE_STATE_DIR), so confirmed and applied plans survive an MCP server restart and are shared by MCP processes that use the same state directory. Plan files are re-validated on load; unsafe or corrupted plan records report PLAN_NOT_FOUND.
 - Closed the diagnostics repair loop: the apply_diagnostic_repair task step accepts an optional rerunDiagnostics policy that reruns the referenced scene after the confirmed repair applies and verifies the rerun against maxErrors/maxWarnings thresholds inside the same step, recording the passed verification as step evidence. A threshold failure is retryable without re-applying the repair plan (the already-applied plan is detected instead of re-applied).
 - Added cross-editor change serialization: every plugin apply and rollback runs inside an advisory per-project change lock (atomic directory create with a TTL owner record under .godot/godot-safe-change), a second live editor instance receives PROJECT_BUSY with owner details, an expired lock is taken over, and an unavailable lock falls back to the revision guards with a warning. Editors that hold no in-memory change state now also re-scan the recovery journal before mutating, so an editor that starts while another crashed with pending recovery adopts that recovery instead of overwriting it; a pending recovery now rejects other applies with PROJECT_BUSY and the pending phase instead of claiming the new plan's recovery ownership.
-- Nothing yet.
+- The MCP server now reports the package version instead of a stale 1.0.0 literal, and the Godot plugin version in plugin.cfg follows the npm package version (previously 0.1.0); a test keeps package.json, package-lock.json, and plugin.cfg in sync.
 
 ## 1.3.0 - 2026-10-05
 
