@@ -494,7 +494,7 @@
 
 ## Phase 44 — 已应用计划栈、accept 与计划持久化
 
-状态：in_progress
+状态：complete
 
 - [x] 移除“同一项目同时只能有一个已应用计划”的限制：已应用计划按项目入栈（最多 20 个可回滚计划），rollback 在 MCP server 与插件两侧都严格后进先出；乱序 rollback 返回 `OPERATION_REJECTED` + `latestAppliedPlanId`，插件侧返回 `PLAN_NOT_APPLIED`，均不改变编辑器状态。
 - [x] 新增 `accept_scene_change` 工具与插件 `POST /v1/changes/accept`：定稿指定计划及所有更早的已应用计划并释放编辑器回滚状态，更新的计划仍可回滚；accepted 计划拒绝 rollback；pending project-setting recovery 的计划不能 accept，且会以 `PROJECT_BUSY` 阻断新的 apply 入栈。
@@ -502,7 +502,8 @@
 - [x] 新增 `FileChangePlanStore`：计划与已应用栈原子写入 MCP 状态目录（`GODOT_SAFE_CHANGE_STATE_DIR`），加载时重新校验；planId 文件名白名单，损坏或越界记录视为 `PLAN_NOT_FOUND`；MCP 重启后已确认/已应用计划仍可 apply/rollback。
 - [x] 测试：新增 `tests/applied-plan-stack.test.ts`（8 项：LIFO、accept 语义、accept 前置条件、栈上限、重启持久化、重启后 planId 去重、不安全/损坏记录、项目作用域），改写旧的单计划断言，补充 recovery 阻断入栈断言；157 项测试通过。
 - [x] runtime smoke 新增两阶段：场景创建 → 属性 → 脚本三层混合栈的乱序拒绝（MCP 与直连插件）与 LIFO 回滚到原始 revision；accept 旧计划后新计划仍可回滚、accepted 计划拒绝回滚、清理后 revision 回到基线。本机 Godot 4.7.2 全量 smoke 通过。
-- [ ] 保留边界：rollback 仍依赖同一编辑器会话中的 UndoRedo 与内存快照（编辑器重启后只能 accept，不能 rollback）；计划文件不做自动清理；本阶段不构成完整安全审计。
+- [x] 保留边界：rollback 仍依赖同一编辑器会话中的 UndoRedo 与内存快照（编辑器重启后只能 accept，不能 rollback）；计划文件不做自动清理；本阶段不构成完整安全审计。
+- [x] feature branch PR #54 CI run `48185080617` 四项 required checks（check、npm package boundary、Godot 4.5.1 runtime、Godot 4.7.2 runtime）全部通过，并以 merge commit `7f1023f77c0be8f28bb17d898a7f4813a3e1f305` 合入 protected `main`。
 
 ## 完成定义
 

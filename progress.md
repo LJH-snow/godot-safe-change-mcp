@@ -503,3 +503,4 @@
 - 插件以快照/恢复既有 `last_*` 字段实现栈，未改动任何单个操作的 apply/rollback 代码路径；新增 `POST /v1/changes/accept` 只释放内存状态，不修改场景或文件。
 - 本地验证：157 项测试、typecheck、build；本机 Godot 4.7.2 全量 runtime smoke（含两个新阶段）通过。
 - 保留边界：rollback 仍需同一编辑器会话；计划文件不自动清理；不构成完整安全审计。
+- PR #54 CI run `48185080617` 四项 required checks 全部通过（含本地未跑的 Godot 4.5.1 runtime），并以 merge commit `7f1023f77c0be8f28bb17d898a7f4813a3e1f305` 合入 protected `main`；本地 `main` 已同步。
