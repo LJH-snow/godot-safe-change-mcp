@@ -537,11 +537,11 @@
 
 ## Phase 48 — v1.5.0 发布
 
-状态：in_progress
+状态：complete
 
 - [x] `npm version 1.5.0 --no-git-tag-version`，`plugin.cfg` 同步为 `1.5.0`；CHANGELOG 把计划保留清理（Phase 46）与 `EDITOR_SESSION_ENDED`（Phase 47 方案 D）从 Unreleased 移入 `1.5.0 - 2026-12-09`。
-- [ ] 沿用 v1.4.0 流程：release head 推送后提交 provisional `docs/releases/v1.5.0.json`，发布 PR 四项 required checks 通过后合入 protected `main`，tag `v1.5.0` 指向 release head 并创建 GitHub Release，manifest 定稿 PR 指向发布 PR 的全绿 run。
-- [ ] 用户在同步后的 `main` 上完成 npm OTP 发布，核验 registry `latest = 1.5.0` 与 shasum，FAQ 安装版本同步为 `1.5.0`，证据 PR 写回。
+- [x] 发布 PR #65（release head `0bfe30742d1c785e15c88693b2015f0c89cb3a80` + provisional manifest）CI run `48324324214` 四项 required checks 全部通过，以 merge commit `44e0fd63aceb4570958af4ba23bd95670f79fefe` 合入 protected `main`；tag `v1.5.0` 指向 release head，GitHub Release 已创建；manifest 定稿 PR #66（merge commit `e991451`）把 `ciRunUrl` 指向 run `48324324214`。dispatch 到 release head 的 run `48324005235` 因 manifest 尚不存在而在 check job 失败，与 v1.4.0 流程一致。
+- [x] 用户在同步后的 `main` 上完成 npm OTP 发布：`+ godot-safe-change-mcp@1.5.0`，`prepublishOnly` 门禁（typecheck、167 项测试、package smoke、release check）通过；registry `latest = 1.5.0`，shasum `1bb08f8c1d4aec3db077519b7702e9ae191ca86e`，16 个文件，`gitHead` `e991451`（与 release head 仅差不进包的 manifest）。FAQ 安装版本同步为 `1.5.0`。
 
 ## 完成定义
 

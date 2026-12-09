@@ -534,3 +534,9 @@
 - 本地验证：167 项测试（新增 2 项）、typecheck、build、package smoke、release:check、`git diff --check`；本机 Godot 4.7.2 全量 runtime smoke 通过，新增阶段真实重启 fixture 编辑器。
 - 保留边界：重启后仍不能 rollback（方案 A/B 未实施）；会话 id 只用于诊断与拒绝，不是认证凭据；不构成完整安全审计。
 - PR #63 CI run `48321421971` 四项 required checks 全部通过（含 Godot 4.5.1 上的真实重启阶段），并以 merge commit `a337c7ba5f51796b3bb880cd9d70c871f0068617` 合入 protected `main`。执行计划 Phase 0–47 全部结束。
+
+## 2026-12-09 v1.5.0 发布与分支清理
+
+- 清理已合并分支：远程 21 个已合并分支全部删除（GitHub TLS 间歇失败的分支重试后删除），远程仅剩 `main`；本地删除 20 个已合并分支，保留含未合并提交的本地 `fix/project-setting-hardening`。
+- 发布 PR #65：版本 bump 到 1.5.0（package、lock、plugin.cfg），CHANGELOG 把计划保留清理与 `EDITOR_SESSION_ENDED` 移入 `1.5.0 - 2026-12-09`；CI run `48324324214` 四项全绿，merge commit `44e0fd6`。tag `v1.5.0` → release head `0bfe307`；GitHub Release：https://github.com/LJH-snow/godot-safe-change-mcp/releases/tag/v1.5.0。manifest 定稿 PR #66（merge commit `e991451`）。
+- 用户在同步后的 `main` 上完成 npm OTP 发布；registry `latest = 1.5.0`，shasum `1bb08f8c1d4aec3db077519b7702e9ae191ca86e`，16 个文件，`gitHead` 为 `main` 的 `e991451`。FAQ 安装版本更新为 1.5.0。
