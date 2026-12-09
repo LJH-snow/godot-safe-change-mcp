@@ -1,4 +1,5 @@
 import { MCPServer } from "mcp-use";
+import packageJson from "./package.json" with { type: "json" };
 import { ChangeCoordinator } from "./src/application/change-coordinator.js";
 import { LocalProjectService } from "./src/application/project-service.js";
 import { LocalProjectSearchService } from "./src/application/project-search-service.js";
@@ -42,7 +43,7 @@ import {
 const server = new MCPServer({
   name: "godot-safe-change-mcp",
   title: "Godot Safe Change MCP",
-  version: "1.0.0",
+  version: packageJson.version,
   description: "Project intelligence and reviewable Godot changes.",
 });
 

@@ -505,6 +505,15 @@
 - [x] 保留边界：rollback 仍依赖同一编辑器会话中的 UndoRedo 与内存快照（编辑器重启后只能 accept，不能 rollback）；计划文件不做自动清理；本阶段不构成完整安全审计。
 - [x] feature branch PR #54 CI run `48185080617` 四项 required checks（check、npm package boundary、Godot 4.5.1 runtime、Godot 4.7.2 runtime）全部通过，并以 merge commit `7f1023f77c0be8f28bb17d898a7f4813a3e1f305` 合入 protected `main`。
 
+## Phase 45 — v1.4.0 发布与版本号对齐
+
+状态：in_progress
+
+- [x] MCP server 版本改为从 `package.json` 导入（构建时内联），不再报写死的 `1.0.0`；`godot-plugin/plugin.cfg` 版本从 `0.1.0` 对齐为 `1.4.0`；新增 `tests/version-consistency.test.ts` 保证 package.json、package-lock.json、plugin.cfg 三处版本一致且入口不再含版本字面量。
+- [x] `npm version 1.4.0 --no-git-tag-version`；CHANGELOG 把 Phase 41–44 条目从 Unreleased 移入 `1.4.0 - 2026-12-09`，补版本对齐条目。
+- [ ] 沿用 v1.3.0 流程：release head 推送后提交 provisional `docs/releases/v1.4.0.json`，发布 PR 四项 required checks 通过后合入 protected `main`，tag `v1.4.0` 指向 release head 并创建 GitHub Release。
+- [ ] 用户完成 npm OTP 发布后核验 registry `latest = 1.4.0` 与 shasum，FAQ 安装版本同步为 `1.4.0`，并以证据 PR 定稿 manifest 与发布记录。
+
 ## 完成定义
 
 只有在验收标准全部满足、自动化检查通过，并且真实或 fixture Godot 链路有可复现证据后，才将所有阶段标记为 `complete`。
