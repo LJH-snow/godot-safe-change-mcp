@@ -185,7 +185,7 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 
 基线：`main` @ `475a9fe`。用户同意新增 `scene.save` 这一写操作类型；自主执行规则（第 1 节）不变，范围仅限本节。
 
-### Phase 52：受限场景保存 `scene.save`
+### Phase 52：受限场景保存 `scene.save` ✅ `4e49b60`（#72），随 `1.6.0` 发布（#73，tag `v1.6.0`）
 
 - **问题**：插件从不保存场景，场景类修改只在编辑器内存里，用户不手动保存就会丢失（编辑器重启 smoke 已实测）。`docs/PLAN.md` 的目标场景明确包含“……并保存”。
 - **契约**：`{ kind: "scene.save", scenePath }`，`scenePath` 必须是项目内 `.tscn` 且等于当前打开的场景；照常 preview → confirm → apply，受场景 revision 与 `.tscn` 文件 revision 双重守卫。

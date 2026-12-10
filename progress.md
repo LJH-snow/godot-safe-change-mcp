@@ -565,3 +565,8 @@
 - 真实 Godot 4.7.2 实测：保存后的 `.tscn` 节点行带 `unique_id` 属性，smoke 断言按节点名与类型匹配；回滚后文件与原始字节完全一致，headless 编辑器未因磁盘写回而重载场景。
 - 本地验证：172 项测试（新增 3 项）、typecheck、build、package smoke、release:check、`git diff --check`；本机 Godot 4.7.2 全量 smoke 通过。
 - PR #72 CI run `48342233690` 四项 required checks 全部通过（scene save 阶段在两个 Godot 版本上均通过），并以 merge commit `4e49b60` 合入 protected `main`。
+
+## 2026-12-10 v1.6.0 发布
+
+- 发布 PR #73：版本 bump 到 1.6.0（package、lock、plugin.cfg），CHANGELOG 把 `scene.save`、`list_applied_plans` 与 package smoke 修复移入 `1.6.0`；CI run `48343150994` 四项全绿，merge commit `f639ccf`。tag `v1.6.0` → release head `93b0a33`；GitHub Release：https://github.com/LJH-snow/godot-safe-change-mcp/releases/tag/v1.6.0。manifest 定稿 PR #74（merge commit `826a788`）。
+- 用户在同步后的 `main` 上完成 npm OTP 发布；registry `latest = 1.6.0`，shasum `6f6b028b442b7da52ba267c8503848622e007a8c`，16 个文件，`gitHead` 为 `main` 的 `826a788`。FAQ 安装版本更新为 1.6.0。CHANGELOG 中 1.6.0 日期保留为 release head 准备当天的 2026-12-09。
