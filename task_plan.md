@@ -582,11 +582,11 @@
 
 ## Phase 53 — v1.6.0 发布
 
-状态：in_progress
+状态：complete
 
 - [x] `npm version 1.6.0 --no-git-tag-version`，`plugin.cfg` 同步为 `1.6.0`；CHANGELOG 把 `scene.save`（Phase 52）、`list_applied_plans`（Phase 50）从 Unreleased 移入 `1.6.0 - 2026-12-09`，并补 package smoke 修复（Phase 49）条目。
-- [ ] 沿用 v1.5.0 流程：release head 提交 provisional `docs/releases/v1.6.0.json`，发布 PR 四项 required checks 通过后合入 protected `main`，tag `v1.6.0` 指向 release head 并创建 GitHub Release，manifest 定稿 PR 指向发布 PR 的全绿 run。
-- [ ] 用户在同步后的 `main` 上完成 npm OTP 发布，核验 registry `latest = 1.6.0` 与 shasum，FAQ 安装版本同步为 `1.6.0`，证据 PR 写回。
+- [x] 发布 PR #73（release head `93b0a335c7c5f093eca93ee5ca65b740e46d034a` + provisional manifest）CI run `48343150994` 四项 required checks 全部通过，以 merge commit `f639ccf21fda73448851114ebaab1f543cd8b2b1` 合入 protected `main`；tag `v1.6.0` 指向 release head，GitHub Release 已创建；manifest 定稿 PR #74（merge commit `826a788`）把 `ciRunUrl` 指向 run `48343150994`。dispatch 到 release head 的 run `48342903478` 因 manifest 尚不存在而在 check job 失败，与既有流程一致。
+- [x] 用户在同步后的 `main` 上完成 npm OTP 发布：`+ godot-safe-change-mcp@1.6.0`，`prepublishOnly` 门禁（typecheck、172 项测试、package smoke、release check）通过；registry `latest = 1.6.0`，shasum `6f6b028b442b7da52ba267c8503848622e007a8c`，16 个文件，`gitHead` `826a788`（与 release head 仅差不进包的 manifest）。FAQ 安装版本同步为 `1.6.0`。
 
 ## 完成定义
 
