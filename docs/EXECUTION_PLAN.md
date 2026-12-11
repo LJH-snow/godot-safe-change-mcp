@@ -194,3 +194,37 @@ GODOT_BIN="$HOME/Library/Application Support/Steam/steamapps/common/Godot Engine
 - **测试**：单元测试覆盖预览守卫、非当前场景/非 `.tscn`/越界路径拒绝、文件被外部修改时拒绝回滚、正常回滚。runtime smoke 新增阶段：创建节点 → 保存后文件含该节点 → 非当前场景被拒 → 外部修改阻止回滚且不被覆盖 → 回滚后字节与原文件完全一致、内存节点仍在 → 回滚节点回到基线 revision。
 - **发布**：合并后发布 `1.6.0`（包含 `list_applied_plans`、package smoke 修复与 `scene.save`），流程同 1.5.0，`npm publish` 时停下等用户 OTP。
 - **保留边界**：只保存当前打开的场景；`EditorInterface.save_scene()` 由 Godot 执行保存，图形界面编辑器在回滚写回文件后可能提示“文件已在磁盘上更改”；不提供“另存为”或保存其他场景。
+
+## 9. 第四轮：多操作场景计划（用户 2026-12-11 确认）
+
+基线：`main` @ `cfdae5e`（v1.6.0）。设计见 `docs/design/multi-operation-plans.md`。用户确认了以下四点：只做场景类操作、每个计划最多 10 个操作、扩展 `preview_scene_change` 的 `operations` 输入、修改 `docs/PLAN.md` 中“未开放批量操作”的约束。自主执行规则（第 1 节）不变，范围只限本节。
+
+### Phase 54：契约与场景模拟器
+
+- `preview_scene_change` 新增 `operations`（2–10 个），与 `operation` 二选一。
+- 只允许 15 种场景类操作，其余种类返回 `UNSAFE_OPERATION`，details 带 `operationIndex`。
+- 批量计划的 planId 指纹对整个数组做哈希；单操作计划保持原来的指纹。
+- 新增 `src/application/scene-simulation.ts`，是纯函数，单测覆盖每种操作的模拟效果，以及实例子节点不透明、本计划新建节点的 `before` 未知这两条边界规则。
+
+### Phase 55：Preview 改造
+
+- 把单操作校验逻辑改为“对节点表校验”，单操作和批量共用；批量按顺序校验并推进模拟表。
+- `set_property` 的 diff 对本计划新建的节点允许缺省 `before`，并标注 `createdInPlan`。
+- 编辑器 context 缺少 `capabilities.maxOperationsPerPlan` 时，拒绝批量 preview，提示升级插件。
+- 现有全部 preview 测试不改断言即可通过。
+
+### Phase 56：插件批量应用与回滚
+
+- 插件新增 `_apply_scene_batch`：逐个调用现有 applier，记录每个 UndoRedo 位置；第 k 步失败时逆序补偿撤销。
+- 新增 `scene_batch` 回滚分支：逆序 undo N 次，每次 undo 前核对位置；中途停下时保留剩余状态，可以重试。
+- context 新增 `capabilities.maxOperationsPerPlan = 10`。
+
+### Phase 57：测试与 smoke
+
+- vertical-link 覆盖：批量成功、第 k 步失败的补偿、rollback、旧插件拒绝、上限、不允许的种类。
+- runtime smoke 新增“exercise batch plan”阶段：依次 create、set_property ×2、attach_script、add_group，再 apply 和 rollback，最后检查 revision 回到初始值，以及第 k 步失败时场景不变。
+
+### Phase 58：文档与发布 1.7.0
+
+- 更新 README ×3、SKILL、CLIENTS、CHANGELOG、能力资源，以及 `docs/PLAN.md` 的约束表述。
+- 发布流程同 1.6.0，执行 `npm publish` 时停下，等用户输入 OTP。
