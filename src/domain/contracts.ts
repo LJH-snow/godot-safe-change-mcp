@@ -116,6 +116,13 @@ export const editorContextSchema = z.object({
   openResources: z.array(z.string()),
   /** Random id of the running editor process; rollback state never survives a restart. */
   editorSessionId: z.string().min(1).optional(),
+  /** What the connected plugin supports; absent for plugins older than 1.7.0. */
+  capabilities: z
+    .object({
+      reviewDock: z.boolean().optional(),
+      maxOperationsPerPlan: z.number().int().positive(),
+    })
+    .optional(),
   projectSettingRecovery: z
     .object({
       pending: z.boolean(),
@@ -325,6 +332,8 @@ export interface ApplyChangeRequest {
   planId: string;
   expectedRevision: string;
   expectedFileRevision?: string;
+  /** Per-operation file revisions of a multi-operation plan; null where an operation reads no file. */
+  expectedFileRevisions?: (string | null)[];
   operations: ChangeOperation[];
 }
 
@@ -466,6 +475,8 @@ export const appliedPlanSummarySchema = z.object({
   planId: z.string().min(1),
   reason: z.string(),
   operationKind: z.string().min(1),
+  /** Operations in the plan; more than 1 for a multi-operation scene plan. */
+  operationCount: z.number().int().positive(),
   appliedRevision: z.string().nullable(),
   appliedEditorSessionId: z.string().nullable(),
   recoveryRequired: z.boolean(),

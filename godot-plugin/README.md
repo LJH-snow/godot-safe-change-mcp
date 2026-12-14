@@ -53,3 +53,13 @@ The server validates that projectRoot is the project currently open in the edito
 The plugin tracks run lifecycle output and accepts bounded diagnostic messages through the Godot debugger channel godot_safe_change. A project scene may send severity, message, source, line, NodePath and a validated scene.create_node repair hint to make it visible to the MCP run result.
 
 The TypeScript server polls /v1/run/status until the scene stops, fails, or the requested timeout expires.
+
+## Review and verification
+
+The dock receives previews through `POST /v1/review`. Select an operation to see its parameters and diff. Enable **Require dock approval** to require approval in this editor session. Click Approve, then use `sync_editor_review` with `projectRoot` and `confirm` containing `planId` and `expectedRevision`. Apply separately. Rejection blocks that plan in this session. A rollback request is consumed by `sync_editor_review` with `rollbackPlanId` through the coordinator.
+
+`POST /v1/layout` checks selected Controls. `POST /v1/viewport` captures the rendered 2D viewport. For `POST /v1/playtest`, register `res://addons/godot-safe-change-bridge/playtest_runtime.gd` as **SafePlaytest** under Project Settings → Autoload in a trusted test project. The helper requires a debug build with an active debugger. A run executes the project's own code and uses the editor's run preferences. Resolve unsaved edits first. Stop and remove the autoload before removing the plugin folder.
+
+`POST /v1/checkpoints` manages saved UTF-8 `.gd`, `.tscn` and `.tres` snapshots inside `.godot/safe-change-checkpoints/`. Restore through a standalone `checkpoint.restore` plan. The operation replaces files on disk. Reload affected tabs after verification. Clearing `.godot` removes these snapshots. Multi-file recovery uses reverse compensation and cannot guarantee atomicity across a process or power failure.
+
+`POST /v1/doctor` reports the installed bridge version, engine, display, active scene, approval setting and optional SafePlaytest configuration. The dock displays replay progress and provides a stop button during a run. See the [bilingual replay guide](../docs/WORKBENCH.md) and [Orbit Courier](../examples/orbit/README.md).

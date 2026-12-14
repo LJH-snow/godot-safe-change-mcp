@@ -1,3 +1,4 @@
+import { fileComparisonSchema, type ChangePlan } from "../domain/change-contracts.js";
 import { z } from "zod";
 import {
   autoloadSnapshotSchema,
@@ -52,6 +53,19 @@ export class HttpGodotBridge implements GodotBridge {
   ) {
     this.endpoint = endpoint.replace(/\/$/, "");
     this.timeoutMs = timeoutMs;
+  }
+
+  async compareFiles(projectRoot: string, id: string) {
+    return fileComparisonSchema.parse(await this.assist("checkpoints", projectRoot, {action:"compare", id}));
+  }
+
+  async presentReview(plan: ChangePlan): Promise<void> {
+    await this.assist("review", plan.projectRoot, { plan });
+  }
+
+  async assist(route: "doctor" | "review" | "viewport" | "layout" | "playtest" | "checkpoints", projectRoot: string, args: object = {}) {
+    const result = await this.post(`/v1/${route}`, { ...args, projectRoot });
+    return z.object({ ok: z.literal(true), report: z.record(z.string(), z.unknown()) }).parse(result).report;
   }
 
   async getContext(projectRoot: string): Promise<EditorContext> {

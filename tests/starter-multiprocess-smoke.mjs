@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, realpath, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -9,7 +9,7 @@ const godotBinary = process.env.GODOT_BIN;
 const primaryEndpoint = "http://127.0.0.1:3200/mcp";
 const secondaryEndpoint = "http://127.0.0.1:3201/mcp";
 const bridgeEndpoint = "http://127.0.0.1:8765";
-const runRoot = await mkdtemp(path.join(tmpdir(), "godot-safe-change-starter-ci-"));
+const runRoot = await realpath(await mkdtemp(path.join(tmpdir(), "godot-safe-change-starter-ci-")));
 const projectRoot = path.join(runRoot, "starter");
 const stateDirectory = path.join(runRoot, "mcp-state");
 let requestId = 1;

@@ -114,3 +114,7 @@ Both services stay on loopback in every configuration; never expose either port 
 - [Cursor MCP](https://cursor.com/docs/mcp)
 
 Client configuration syntax can change independently of this project. Keep the endpoint and safety sequence above, and consult the linked client documentation when a client changes its settings UI.
+
+## Source builds with the review dock
+
+Update the server and all plugin files together. `preview_scene_change` accepts either one `operation` or 2–10 in-memory scene `operations`. Request `sync_editor_review` for the selected plan. A dock decision never applies changes automatically. `run_playtest` requires the optional SafePlaytest autoload. Clients should display MCP image content alongside structured results. See [worked requests](VERIFIED_WORKFLOW.md).

@@ -1,3 +1,4 @@
+import { registerAssistance } from "./src/tools/assistance.js";
 import { MCPServer } from "mcp-use";
 import packageJson from "./package.json" with { type: "json" };
 import { ChangeCoordinator } from "./src/application/change-coordinator.js";
@@ -89,6 +90,7 @@ export const releaseTaskLease = registerReleaseTaskLeaseTool(server, taskCoordin
 export const pauseTask = registerPauseTaskTool(server, taskCoordinator);
 export const resumeTask = registerResumeTaskTool(server, taskCoordinator);
 export const cancelTask = registerCancelTaskTool(server, taskCoordinator);
+registerAssistance(server, changeCoordinator, bridge, taskCoordinator, packageJson.version);
 registerCapabilitiesResource(server);
 
 export default server;

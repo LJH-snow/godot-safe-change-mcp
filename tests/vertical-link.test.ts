@@ -3211,6 +3211,9 @@ test("the Godot plugin exposes only the bounded vertical-link routes", async () 
   assert.match(source, /\/v1\/run\/scene/);
   assert.match(source, /play_custom_scene/);
   assert.match(source, /\.undo\(\)/);
+  assert.match(source, /func _apply_scene_batch/);
+  assert.match(source, /func _rollback_scene_batch/);
+  assert.match(source, /"maxOperationsPerPlan": MAX_OPERATIONS_PER_PLAN/);
   assert.match(source, /properties/);
   assert.doesNotMatch(source, /execute_gdscript|OS\.execute/);
   assert.match(source, /_is_safe_script_path/);
@@ -3237,4 +3240,255 @@ test("the Godot plugin exposes only the bounded vertical-link routes", async () 
   assert.match(source, /unique_name_in_owner/);
   assert.match(source, /_unique_name_is_free/);
   assert.match(source, /godot_safe_change\/bridge_port/);
+});
+
+describe("multi-operation scene plans", () => {
+  function batchBridge(): FakeGodotBridge {
+    const bridge = new FakeGodotBridge();
+    bridge.context = {
+      ...bridge.context,
+      capabilities: { maxOperationsPerPlan: 10 },
+      currentScene: {
+        ...bridge.context.currentScene,
+        nodes: [
+          ...bridge.context.currentScene.nodes,
+          { path: "Hud", name: "Hud", type: "Control", properties: { scriptPath: null, visible: true, size: { x: 0, y: 0 } } },
+        ],
+      },
+    };
+    return bridge;
+  }
+
+  const buildEnemy = [
+    { kind: "scene.create_node", parentPath: ".", nodeName: "Enemy", nodeType: "Node2D" },
+    { kind: "scene.set_property", nodePath: "Enemy", property: "position", value: { x: 64, y: 32 } },
+    { kind: "scene.set_property", nodePath: "Enemy", property: "position", value: { x: 80, y: 32 } },
+    { kind: "scene.attach_script", nodePath: "Enemy", scriptPath: "res://enemy.gd" },
+    { kind: "scene.add_group", nodePath: "Enemy", group: "enemies" },
+  ] as const;
+
+  test("previews operations against the scene as modeled after the earlier ones", async () => {
+    const bridge = batchBridge();
+    const coordinator = new ChangeCoordinator(bridge);
+
+    const plan = await coordinator.previewSceneChange({
+      projectRoot,
+      reason: "Build an enemy node.",
+      operations: [...buildEnemy],
+    });
+
+    assert.equal(plan.operations.length, 5);
+    assert.equal(plan.diff.length, 5);
+    assert.deepEqual(plan.expectedFileRevisions, [null, null, null, null, null]);
+    assert.equal(plan.expectedFileRevision, null);
+    assert.match(plan.diff[0]?.summary ?? "", /^#1\/5 /);
+    const firstSet = plan.diff[1] as { createdInPlan?: boolean; before?: unknown; summary: string };
+    assert.equal(firstSet.createdInPlan, true);
+    assert.equal("before" in firstSet, false);
+    assert.match(firstSet.summary, /created earlier in this plan/);
+    const secondSet = plan.diff[2] as { createdInPlan?: boolean; before?: unknown };
+    assert.deepEqual(secondSet.before, { x: 64, y: 32 });
+    assert.equal(secondSet.createdInPlan, undefined);
+    assert.equal(bridge.applied.length, 0);
+  });
+
+  test("applies and rolls back the whole plan as one stack entry", async () => {
+    const bridge = batchBridge();
+    const coordinator = new ChangeCoordinator(bridge);
+    const plan = await coordinator.previewSceneChange({
+      projectRoot,
+      reason: "Build an enemy node.",
+      operations: [...buildEnemy],
+    });
+    await coordinator.confirmChange({ projectRoot, planId: plan.planId, expectedRevision: plan.expectedRevision });
+    const report = await coordinator.applyChange({ projectRoot, planId: plan.planId });
+
+    assert.equal(report.operationCount, 5);
+    assert.equal(bridge.applied.length, 1);
+    assert.equal(bridge.applied[0]?.operations.length, 5);
+    assert.deepEqual(bridge.applied[0]?.expectedFileRevisions, [null, null, null, null, null]);
+
+    const applied = await coordinator.listAppliedPlans({ projectRoot });
+    assert.equal(applied.plans.length, 1);
+    assert.equal(applied.plans[0]?.operationCount, 5);
+
+    const rollback = await coordinator.rollbackChange({ projectRoot, planId: plan.planId });
+    assert.equal(rollback.status, "rolled_back");
+    assert.equal(bridge.rolledBack.length, 1);
+  });
+
+  test("keeps single-operation plans and bridge requests unchanged", async () => {
+    const bridge = batchBridge();
+    const coordinator = new ChangeCoordinator(bridge);
+    const plan = await coordinator.previewSceneChange({
+      projectRoot,
+      reason: "Add one node.",
+      operation: buildEnemy[0],
+    });
+    assert.equal("expectedFileRevisions" in plan, false);
+    await coordinator.confirmChange({ projectRoot, planId: plan.planId, expectedRevision: plan.expectedRevision });
+    await coordinator.applyChange({ projectRoot, planId: plan.planId });
+    assert.equal("expectedFileRevisions" in (bridge.applied[0] ?? {}), false);
+  });
+
+  test("guards each instanced scene file and hides the instance's children", async () => {
+    const bridge = batchBridge();
+    const coordinator = new ChangeCoordinator(bridge);
+    const instantiate = {
+      kind: "scene.instantiate_scene",
+      parentPath: ".",
+      scenePath: "res://enemy.tscn",
+      nodeName: "Enemy",
+    } as const;
+
+    await assert.rejects(
+      () =>
+        coordinator.previewSceneChange({
+          projectRoot,
+          reason: "Reach into an instance.",
+          operations: [instantiate, { kind: "scene.create_node", parentPath: "Enemy", nodeName: "Hat", nodeType: "Node2D" }],
+        }),
+      (error: unknown) =>
+        error instanceof DomainError &&
+        error.code === ERROR_CODES.VALIDATION_FAILED &&
+        (error.details as { operationIndex?: number }).operationIndex === 1,
+    );
+
+    const plan = await coordinator.previewSceneChange({
+      projectRoot,
+      reason: "Instance an enemy next to a marker.",
+      operations: [instantiate, { kind: "scene.create_node", parentPath: ".", nodeName: "Marker", nodeType: "Node2D" }],
+    });
+    assert.deepEqual(plan.expectedFileRevisions, ["resource-revision-1", null]);
+    await coordinator.confirmChange({ projectRoot, planId: plan.planId, expectedRevision: plan.expectedRevision });
+
+    bridge.resourceSnapshot = { ...bridge.resourceSnapshot, revision: "resource-revision-edited" };
+    await assert.rejects(
+      () => coordinator.applyChange({ projectRoot, planId: plan.planId }),
+      (error: unknown) =>
+        error instanceof DomainError &&
+        error.code === ERROR_CODES.REVISION_CONFLICT &&
+        (error.details as { operationIndex?: number }).operationIndex === 0,
+    );
+    assert.equal(bridge.applied.length, 0);
+
+    bridge.resourceSnapshot = { ...bridge.resourceSnapshot, revision: "resource-revision-1" };
+    await coordinator.applyChange({ projectRoot, planId: plan.planId });
+    assert.deepEqual(bridge.applied[0]?.expectedFileRevisions, ["resource-revision-1", null]);
+  });
+
+  test("names the failing operation and rejects kinds that cannot be combined", async () => {
+    const bridge = batchBridge();
+    const coordinator = new ChangeCoordinator(bridge);
+
+    await assert.rejects(
+      () =>
+        coordinator.previewSceneChange({
+          projectRoot,
+          reason: "Delete then edit the same node.",
+          operations: [
+            { kind: "scene.delete_node", nodePath: "Hud" },
+            { kind: "scene.set_property", nodePath: "Hud", property: "visible", value: false },
+          ],
+        }),
+      (error: unknown) =>
+        error instanceof DomainError &&
+        error.code === ERROR_CODES.VALIDATION_FAILED &&
+        error.message.startsWith("Operation #2 (scene.set_property): ") &&
+        (error.details as { operationIndex?: number }).operationIndex === 1,
+    );
+
+    await assert.rejects(
+      () =>
+        coordinator.previewSceneChange({
+          projectRoot,
+          reason: "Save inside a batch.",
+          operations: [buildEnemy[0], { kind: "scene.save", scenePath: "res://main.tscn" }],
+        }),
+      (error: unknown) =>
+        error instanceof DomainError &&
+        error.code === ERROR_CODES.UNSAFE_OPERATION &&
+        (error.details as { operationIndex?: number; kind?: string }).operationIndex === 1 &&
+        (error.details as { kind?: string }).kind === "scene.save",
+    );
+
+    const tooMany = Array.from({ length: 11 }, (_, index) => ({
+      kind: "scene.create_node" as const,
+      parentPath: ".",
+      nodeName: "N" + index,
+      nodeType: "Node2D" as const,
+    }));
+    await assert.rejects(() =>
+      coordinator.previewSceneChange({ projectRoot, reason: "Too many.", operations: tooMany }),
+    );
+    await assert.rejects(() =>
+      coordinator.previewSceneChange({
+        projectRoot,
+        reason: "Both shapes.",
+        operation: buildEnemy[0],
+        operations: [...buildEnemy],
+      }),
+    );
+    await assert.rejects(() => coordinator.previewSceneChange({ projectRoot, reason: "Neither shape." }));
+    assert.equal(bridge.applied.length, 0);
+  });
+
+  test("tells an older plugin apart before anything is applied", async () => {
+    const bridge = batchBridge();
+    delete bridge.context.capabilities;
+    const coordinator = new ChangeCoordinator(bridge);
+
+    await assert.rejects(
+      () =>
+        coordinator.previewSceneChange({
+          projectRoot,
+          reason: "Build an enemy node.",
+          operations: [...buildEnemy],
+        }),
+      (error: unknown) =>
+        error instanceof DomainError &&
+        error.code === ERROR_CODES.VALIDATION_FAILED &&
+        (error.details as { maxOperationsPerPlan?: number | null }).maxOperationsPerPlan === null,
+    );
+  });
+
+  test("lets a later signal operation see a connection made earlier in the plan", async () => {
+    const bridge = batchBridge();
+    bridge.sceneSignalsSnapshot = {
+      path: "res://main.tscn",
+      revision: "revision-1",
+      nodes: [
+        { nodePath: ".", signals: ["ready"], methods: ["on_ready"], connections: [] },
+        { nodePath: "Hud", signals: ["resized"], methods: ["on_resized"], connections: [] },
+      ],
+    };
+    const coordinator = new ChangeCoordinator(bridge);
+    const connection = { sourcePath: "Hud", signalName: "resized", targetPath: ".", methodName: "on_ready" };
+
+    const plan = await coordinator.previewSceneChange({
+      projectRoot,
+      reason: "Connect and disconnect in one plan.",
+      operations: [
+        { kind: "scene.connect_signal", ...connection },
+        { kind: "scene.disconnect_signal", ...connection },
+      ],
+    });
+    assert.equal(plan.diff.length, 2);
+
+    await assert.rejects(
+      () =>
+        coordinator.previewSceneChange({
+          projectRoot,
+          reason: "Connect a renamed node.",
+          operations: [
+            { kind: "scene.rename_node", nodePath: "Hud", newName: "Overlay" },
+            { kind: "scene.connect_signal", ...connection, sourcePath: "Overlay" },
+          ],
+        }),
+      (error: unknown) =>
+        error instanceof DomainError &&
+        error.code === ERROR_CODES.VALIDATION_FAILED &&
+        (error.details as { operationIndex?: number }).operationIndex === 1,
+    );
+  });
 });

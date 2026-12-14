@@ -9,6 +9,12 @@ const capabilities = {
     defaultPort: 8765,
     routes: [
       "POST /v1/context",
+      "POST /v1/doctor",
+      "POST /v1/checkpoints",
+      "POST /v1/review",
+      "POST /v1/playtest",
+      "POST /v1/layout",
+      "POST /v1/viewport",
       "POST /v1/changes/apply",
       "POST /v1/changes/rollback",
       "POST /v1/changes/accept",
@@ -20,6 +26,21 @@ const capabilities = {
     ],
   },
   tools: [
+    "project_doctor", "project_dependencies", "preview_safe_rename", "plan_feature", "generate_task_report", "list_tasks",
+    "analyze_change_impact",
+    "preview_ui_menu",
+    "sync_editor_review",
+    "verify_ui_layout",
+    "capture_editor_viewport",
+    "compare_screenshots",
+    "run_playtest", "run_repair_loop", "preview_fix", "verify_feature", "diagnose_failure",
+    "file_checkpoints",
+    "create_checkpoint",
+    "list_checkpoints",
+    "compare_checkpoint",
+    "preview_restore_checkpoint",
+    "delete_checkpoint",
+
     "project_overview",
     "search_project",
     "find_references",
@@ -58,7 +79,7 @@ const capabilities = {
     "task_pause_resume_cancel",
   ],
   writePolicy:
-    "Bounded scene.create_node, scene.delete_node, scene.reparent_node, scene.rename_node, scene.duplicate_node, scene.reorder_node, scene.set_unique_name, scene.instantiate_scene, scene.connect_signal, scene.disconnect_signal, scene.add_group, scene.remove_group, scene.set_property, scene.attach_script, scene.detach_script, scene.save, project.autoload.add, project.autoload.remove, project.setting.set, script.create_file, and script.replace_range operations are supported. project.setting.set is a project-level operation and is limited to exactly three keys: application/run/main_scene (an existing project-local res:// .tscn, or a uid:// reference the editor resolves to one, persisted in the form supplied), display/window/size/viewport_width, and display/window/size/viewport_height (the viewport values are integers from 1 through 16384); arbitrary ProjectSettings keys and Variants are not supported. An unconfigured main-scene snapshot is typed as exists=false and value=null, and this lifecycle does not require a current scene. Preview, confirmation, full project.godot byte/revision checks, active-plan and project-lease guards, independent ConfigFile disk readback after ProjectSettings.save(), byte-preserving recovery through temporary-file atomic replacement, and revision-guarded rollback are required. Recovery failures report structured recoveryRequired and phase details; while recovery is pending another apply returns PROJECT_BUSY with the pending phase, and external edits return REVISION_CONFLICT without overwriting the edited file. Pending recovery is mirrored to a per-project journal under the project's .godot cache directory, re-scanned on editor startup and before mutations in editors that hold no in-memory change state: journal recovery restores bytes only when they match the captured snapshot, adopts external edits as pending recovery without touching them, and reports status through editor context. Applied plans form a per-project stack (at most 20 rollbackable plans) persisted in the MCP state directory: a new plan can be applied while earlier ones stay applied, rollback is limited to the latest applied plan, and accept_scene_change finalizes a plan plus every older one and releases their editor rollback state. Editor rollback state lives in one editor process: plans record the editorSessionId that applied them, and after an editor restart rollback returns EDITOR_SESSION_ENDED without touching the project, while accept still finalizes the plan. Every plugin apply and rollback also runs inside an advisory per-project change lock (atomic directory create with a TTL owner record): a second live editor instance receives PROJECT_BUSY with owner details, an expired lock is taken over, and an unavailable lock falls back to the revision guards with a warning. This is a bounded implementation and evidence description, not a complete security audit.",
+    "Scene batches allow 2-10 in-memory edits, with ordered undo compensation. File edits and scene.save must stand alone. Bounded scene.create_node, scene.delete_node, scene.reparent_node, scene.rename_node, scene.duplicate_node, scene.reorder_node, scene.set_unique_name, scene.instantiate_scene, scene.connect_signal, scene.disconnect_signal, scene.add_group, scene.remove_group, scene.set_property, scene.attach_script, scene.detach_script, scene.save, project.autoload.add, project.autoload.remove, project.setting.set, script.create_file, and script.replace_range operations are supported. project.setting.set is a project-level operation and is limited to exactly three keys: application/run/main_scene (an existing project-local res:// .tscn, or a uid:// reference the editor resolves to one, persisted in the form supplied), display/window/size/viewport_width, and display/window/size/viewport_height (the viewport values are integers from 1 through 16384); arbitrary ProjectSettings keys and Variants are not supported. An unconfigured main-scene snapshot is typed as exists=false and value=null, and this lifecycle does not require a current scene. Preview, confirmation, full project.godot byte/revision checks, active-plan and project-lease guards, independent ConfigFile disk readback after ProjectSettings.save(), byte-preserving recovery through temporary-file atomic replacement, and revision-guarded rollback are required. Recovery failures report structured recoveryRequired and phase details; while recovery is pending another apply returns PROJECT_BUSY with the pending phase, and external edits return REVISION_CONFLICT without overwriting the edited file. Pending recovery is mirrored to a per-project journal under the project's .godot cache directory, re-scanned on editor startup and before mutations in editors that hold no in-memory change state: journal recovery restores bytes only when they match the captured snapshot, adopts external edits as pending recovery without touching them, and reports status through editor context. Applied plans form a per-project stack (at most 20 rollbackable plans) persisted in the MCP state directory: a new plan can be applied while earlier ones stay applied, rollback is limited to the latest applied plan, and accept_scene_change finalizes a plan plus every older one and releases their editor rollback state. Editor rollback state lives in one editor process: plans record the editorSessionId that applied them, and after an editor restart rollback returns EDITOR_SESSION_ENDED without touching the project, while accept still finalizes the plan. Every plugin apply and rollback also runs inside an advisory per-project change lock (atomic directory create with a TTL owner record): a second live editor instance receives PROJECT_BUSY with owner details, an expired lock is taken over, and an unavailable lock falls back to the revision guards with a warning. This is a bounded implementation and evidence description, not a complete security audit.",
   forbidden: [
     "arbitrary GDScript execution",
     "shell execution",

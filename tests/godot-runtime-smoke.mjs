@@ -4,9 +4,10 @@ import { chmodSync, existsSync, statSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 
 const repositoryRoot = process.cwd();
+const rendered = process.env.GODOT_RENDERED_SMOKE === "1";
 const godotBinary = process.env.GODOT_BIN;
 const endpoint = "http://127.0.0.1:3100/mcp";
 const secondaryEndpoint = "http://127.0.0.1:3101/mcp";
@@ -345,7 +346,7 @@ try {
   await writeFile(
     path.join(fixtureRoot, "project.godot"),
     (await readFile(path.join(fixtureRoot, "project.godot"), "utf8")) +
-      '\n[editor_plugins]\nenabled=PackedStringArray("res://addons/godot-safe-change-bridge/plugin.cfg")\n',
+      '\n[autoload]\nSafePlaytest="*res://addons/godot-safe-change-bridge/playtest_runtime.gd"\n\n[editor_plugins]\nenabled=PackedStringArray("res://addons/godot-safe-change-bridge/plugin.cfg")\n',
     "utf8",
   );
   await cp(path.join(repositoryRoot, "tests/godot-fixture"), noSceneRoot, {
@@ -367,11 +368,13 @@ try {
     "utf8",
   );
 
+  const dockCheck = execFileSync(godotBinary, ["--headless", "--path", fixtureRoot, "--script", "res://review_check.gd"], { encoding: "utf8", timeout: 15000 });
+  assert.match(dockCheck, /Review dock checks passed/);
   godotProcess = spawn(
     godotBinary,
     [
       "--editor",
-      "--headless",
+      ...(rendered ? [] : ["--headless"]),
       "--path",
       fixtureRoot,
       "--scene",
@@ -406,6 +409,70 @@ try {
   assert.equal(context.connection, "connected");
   assert.ok(context.currentScene.nodes.length > 0);
 
+  stage("exercise review, layout, impact, checkpoint and playtest tools");
+  const assist = async (name, args = {}) => structured(await request("tools/call", { name, arguments: { projectRoot:fixtureRoot, ...args } }));
+  const layout = await assist("verify_ui_layout",{paths:["Canvas/Title","Canvas/ColorPanel"]});
+  assert.equal(layout.passed,true);
+  const impact = await assist("analyze_change_impact",{nodePath:"Canvas/Title"});
+  assert.ok(impact.hits.some(hit=>hit.path==="res://main.tscn"));
+  const menu = await assist("preview_ui_menu",{menu:{parentPath:"Canvas",name:"TestMenu",children:[{name:"Header",type:"Label",text:"Main menu"},{name:"Play",type:"Button",text:"Play"},{name:"Options",type:"Button",text:"Options"},{name:"Quit",type:"Button",text:"Quit"}]}});
+  const dockReport = await assist("sync_editor_review");
+  assert.equal(dockReport.planId,menu.planId);
+  assert.equal(dockReport.decision,"pending");
+  await expectToolError("sync_editor_review", {projectRoot:fixtureRoot,confirm:{planId:menu.planId,expectedRevision:menu.expectedRevision}}, /CONFIRMATION_REQUIRED/);
+  await assist("confirm_scene_change",{planId:menu.planId,expectedRevision:menu.expectedRevision});
+  await assist("apply_scene_change",{planId:menu.planId});
+  await waitFor(100);
+  assert.equal(sceneNode(await readEditorContext(fixtureRoot),"Canvas/TestMenu/Play").properties.text,"Play");
+  assert.equal((await assist("sync_editor_review")).decision,"applied");
+  assert.equal((await assist("verify_ui_layout",{paths:["Canvas/TestMenu/Play","Canvas/TestMenu/Options","Canvas/TestMenu/Quit"]})).passed,true);
+  await expectToolError("preview_scene_change",{projectRoot:fixtureRoot, reason:"Container controls the size", operation:{kind:"scene.set_property",nodePath:"Canvas/TestMenu/Play",property:"size",value:{x:40,y:32}}},/VBoxContainer/);
+  await assist("rollback_scene_change",{planId:menu.planId});
+  assert.equal((await readEditorContext(fixtureRoot)).revision,context.revision);
+  const copy = await assist("create_checkpoint",{scriptPath:"res://diagnostic_scene.gd"});
+  assert.equal((await assist("list_checkpoints")).checkpoints[0].id,copy.id);
+  const original = await readFile(scriptPath,"utf8");
+  await writeFile(scriptPath,original+"\n# later change\n");
+  const comparison = await assist("compare_checkpoint",{id:copy.id});
+  assert.equal(comparison.changed,true);
+  await expectToolError("preview_restore_checkpoint", {projectRoot:fixtureRoot,id:copy.id,currentRevision:copy.revision}, /REVISION_CONFLICT/);
+  const restore = await assist("preview_restore_checkpoint",{id:copy.id,currentRevision:comparison.currentRevision});
+  await assist("confirm_scene_change",{planId:restore.planId,expectedRevision:restore.expectedRevision});
+  await assist("apply_scene_change",{planId:restore.planId});
+  assert.equal(await readFile(scriptPath,"utf8"),original);
+  await assist("accept_scene_change",{planId:restore.planId});
+  await assist("delete_checkpoint",{id:copy.id});
+  const played = await assist("run_playtest",{previewRepair:true,scenePath:"res://main.tscn",steps:[{action:"wait_node",path:"Canvas"},{action:"assert_text",path:"Canvas/Title",text:"Fixture label"}]});
+  assert.equal(played.passed,true,JSON.stringify(played));
+  assert.equal(played.repairPlan?.mode,"preview", JSON.stringify(played));
+  assert.equal(played.repairPlan.operations[0].nodeName,"RepairMarker");
+  assert.equal(sceneNode(await readEditorContext(fixtureRoot),"RepairMarker"),undefined);
+  await waitFor(300);
+  const clicked = await assist("run_playtest",{scenePath:"res://playtest.tscn",steps:[
+    {action:"wait_scene",scene:"res://playtest.tscn"},
+    {action:"click",path:"Start"},{action:"assert_text",path:"Start",text:"Ready"},
+    {action:"input",name:"ui_right"},{action:"assert_text",path:"Start",text:"Playing"}
+  ]});
+  assert.equal(clicked.passed,true,JSON.stringify(clicked));
+  await waitFor(300);
+  const negative = await assist("run_playtest",{scenePath:"res://main.tscn",steps:[{action:"assert_node",path:"MissingNode"},{action:"assert_node",path:"Canvas"}]});
+  assert.equal(negative.passed,false);
+  assert.equal(negative.steps.length,1);
+  if (rendered) {
+    await waitFor(350);
+    const editorImage = await request("tools/call",{name:"capture_editor_viewport", arguments:{projectRoot:fixtureRoot}});
+    const sample = structured(editorImage).sample;
+    assert.ok(editorImage.content.some(item=>item.type==="image" && item.data.startsWith("iVBOR")));
+    const game = await request("tools/call",{name:"run_playtest",arguments:{projectRoot:fixtureRoot,scenePath:"res://main.tscn",steps:[{action:"wait_node",path:"Canvas"},{action:"capture"},{action:"capture",path:"Canvas/Title"}]}});
+    assert.equal(structured(game).passed,true);
+    assert.equal(game.content.filter(item=>item.type==="image" && item.data.startsWith("iVBOR")).length,2);
+    const diff = structured(await request("tools/call",{name:"compare_screenshots",arguments:{before:sample,after:structured(game).steps[1].image.sample}}));
+    assert.ok(diff.changedPixels>0);
+    stage("rendered viewport, game and region captures passed");
+  } else {
+    await expectToolError("capture_editor_viewport",{projectRoot:fixtureRoot},/OPERATION_REJECTED/);
+  }
+  stage("review, layout, impact, checkpoint and playtest complete");
   stage("start no-scene editor bridge");
   noSceneGodotProcess = spawn(
     godotBinary,
@@ -2534,6 +2601,85 @@ try {
   assert.equal((await readEditorContext(fixtureRoot)).revision, saveBaseContext.revision);
   stage("scene save complete");
 
+  stage("exercise multi-operation plan");
+  const batchBaseContext = await readEditorContext(fixtureRoot);
+  assert.equal(batchBaseContext.capabilities?.maxOperationsPerPlan, 10);
+  const batchPlan = structured(await request("tools/call", {
+    name: "preview_scene_change",
+    arguments: {
+      projectRoot: fixtureRoot,
+      reason: "Batch: build a scripted, grouped node with a label in one plan.",
+      operations: [
+        { kind: "scene.create_node", parentPath: ".", nodeName: "CiBatch", nodeType: "Node2D" },
+        { kind: "scene.set_property", nodePath: "CiBatch", property: "position", value: { x: 40, y: 20 } },
+        { kind: "scene.attach_script", nodePath: "CiBatch", scriptPath: "res://diagnostic_scene.gd" },
+        { kind: "scene.add_group", nodePath: "CiBatch", group: "ci_batch" },
+        { kind: "scene.create_node", parentPath: "CiBatch", nodeName: "CiBatchLabel", nodeType: "Label" },
+        { kind: "scene.set_property", nodePath: "CiBatch/CiBatchLabel", property: "text", value: "batched" },
+      ],
+    },
+  }));
+  assert.equal(batchPlan.diff.length, 6);
+  assert.equal(batchPlan.diff[1].createdInPlan, true);
+  structured(await request("tools/call", {
+    name: "confirm_scene_change",
+    arguments: { projectRoot: fixtureRoot, planId: batchPlan.planId, expectedRevision: batchPlan.expectedRevision },
+  }));
+  const batchApplied = structured(await request("tools/call", {
+    name: "apply_scene_change",
+    arguments: { projectRoot: fixtureRoot, planId: batchPlan.planId },
+  }));
+  assert.equal(batchApplied.status, "applied");
+  assert.equal(batchApplied.operationCount, 6);
+  const batchContext = await readEditorContext(fixtureRoot);
+  assert.equal(batchContext.revision, batchApplied.revision, "a new Label's deferred minimum-size growth does not move the revision");
+  const batchNode = sceneNode(batchContext, "CiBatch");
+  assertValueClose(batchNode?.properties.position, { x: 40, y: 20 }, "CiBatch.position");
+  assert.equal(batchNode?.properties.scriptPath, "res://diagnostic_scene.gd");
+  assert.ok(batchNode?.groups?.includes("ci_batch"));
+  assert.equal(sceneNode(batchContext, "CiBatch/CiBatchLabel")?.properties.text, "batched");
+  const batchListing = structured(await request("tools/call", {
+    name: "list_applied_plans",
+    arguments: { projectRoot: fixtureRoot },
+  }));
+  assert.equal(batchListing.latestPlanId, batchPlan.planId);
+  assert.equal(batchListing.plans.at(-1).operationCount, 6);
+  await rollbackPlan(fixtureRoot, batchPlan.planId);
+  const batchRolledBack = await readEditorContext(fixtureRoot);
+  assert.equal(sceneNode(batchRolledBack, "CiBatch"), undefined);
+  assert.equal(batchRolledBack.revision, batchBaseContext.revision, "one rollback undoes every operation of the plan");
+
+  const failingBatch = await bridgeRequest("/v1/changes/apply", {
+    projectRoot: batchBaseContext.projectRoot,
+    planId: "direct-batch-failure",
+    expectedRevision: batchBaseContext.revision,
+    operations: [
+      { kind: "scene.create_node", parentPath: ".", nodeName: "CiBatchPartial", nodeType: "Node2D" },
+      { kind: "scene.set_property", nodePath: "CiBatchPartial", property: "visible", value: false },
+      { kind: "scene.delete_node", nodePath: "CiBatchMissing" },
+    ],
+  });
+  assert.equal(failingBatch.body.ok, false, JSON.stringify(failingBatch.body));
+  assert.equal(failingBatch.body.error.details.operationIndex, 2);
+  assert.equal(failingBatch.body.error.details.undoneOperations, 2);
+  const afterFailedBatch = await readEditorContext(fixtureRoot);
+  assert.equal(sceneNode(afterFailedBatch, "CiBatchPartial"), undefined, "a failed batch leaves nothing applied");
+  assert.equal(afterFailedBatch.revision, batchBaseContext.revision);
+
+  const unsafeBatch = await bridgeRequest("/v1/changes/apply", {
+    projectRoot: batchBaseContext.projectRoot,
+    planId: "direct-batch-unsafe",
+    expectedRevision: batchBaseContext.revision,
+    operations: [
+      { kind: "scene.create_node", parentPath: ".", nodeName: "CiBatchUnsafe", nodeType: "Node2D" },
+      { kind: "scene.save", scenePath: "res://main.tscn" },
+    ],
+  });
+  assert.equal(unsafeBatch.body.error.code, "UNSAFE_OPERATION");
+  assert.equal(unsafeBatch.body.error.details.operationIndex, 1);
+  assert.equal((await readEditorContext(fixtureRoot)).revision, batchBaseContext.revision);
+  stage("multi-operation plan complete");
+
   const taskPlan = structured(await request("tools/call", {
     name: "preview_scene_change",
     arguments: {
@@ -2904,6 +3050,10 @@ try {
   stage("operation history complete");
 
   stage("exercise editor restart rollback boundary");
+  const fileSet = await assist("file_checkpoints",{request:{action:"create",paths:["res://playtest.tscn","res://diagnostic_scene.gd"]}});
+  const savedScene = await readFile(path.join(fixtureRoot,"playtest.tscn"),"utf8");
+  const restartCheckpoint = await assist("create_checkpoint", {scriptPath:"res://diagnostic_scene.gd"});
+  const restartContent = await readFile(scriptPath,"utf8");
   const sessionContext = await readEditorContext(fixtureRoot);
   assert.match(sessionContext.editorSessionId ?? "", /^[0-9a-f]{32}$/);
   const sessionPlan = await previewConfirmApply(fixtureRoot, "Session: create a node, then restart the editor without saving.", {
@@ -2912,6 +3062,8 @@ try {
   assert.equal(sessionPlan.applied.editorSessionId, sessionContext.editorSessionId);
   assert.ok(sceneNode(await readEditorContext(fixtureRoot), "CiSessionMarker"));
   await stopProcess(godotProcess);
+  await writeFile(path.join(fixtureRoot,"playtest.tscn"),savedScene+"\n");
+  await writeFile(scriptPath,restartContent+"\n# edit while editor is closed\n");
   godotOutputRef.value += "\n--- editor restarted by smoke ---\n";
   godotProcess = spawn(
     godotBinary,
@@ -2960,6 +3112,49 @@ try {
   assert.ok(sessionAccept.acceptedPlanIds.includes(sessionPlan.plan.planId));
   assert.deepEqual(sessionAccept.editorReleasedPlanIds, []);
   stage("editor restart rollback boundary complete");
+  const restartDiff = await assist("compare_checkpoint",{id:restartCheckpoint.id});
+  assert.equal(restartDiff.changed,true);
+  const restartRestore = await assist("preview_restore_checkpoint",{id:restartCheckpoint.id,currentRevision:restartDiff.currentRevision});
+  await assist("confirm_scene_change",{planId:restartRestore.planId,expectedRevision:restartRestore.expectedRevision});
+  await assist("apply_scene_change",{planId:restartRestore.planId});
+  assert.equal(await readFile(scriptPath,"utf8"),restartContent);
+  await assist("rollback_scene_change",{planId:restartRestore.planId});
+  assert.equal(await readFile(scriptPath,"utf8"),restartContent+"\n# edit while editor is closed\n");
+  stage("cross-session checkpoint restore and rollback complete");
+  const restoreSet = await assist("preview_scene_change",{reason:"Revert both disk files",operation:{kind:"checkpoint.restore",id:fileSet.id}});
+  assert.equal(restoreSet.diff[0].changes.length,2);
+  await assist("confirm_scene_change",{planId:restoreSet.planId,expectedRevision:restoreSet.expectedRevision});
+  await writeFile(scriptPath,restartContent+"# external edit");
+  await expectToolError("apply_scene_change",{projectRoot:fixtureRoot,planId:restoreSet.planId},/REVISION_CONFLICT/);
+  assert.equal(await readFile(path.join(fixtureRoot,"playtest.tscn"),"utf8"),savedScene+"\n");
+  await writeFile(scriptPath,restartContent+"\n# edit while editor is closed\n");
+  await assist("apply_scene_change",{planId:restoreSet.planId});
+  assert.equal(await readFile(scriptPath,"utf8"),restartContent);
+  assert.equal(await readFile(path.join(fixtureRoot,"playtest.tscn"),"utf8"),savedScene);
+  await assist("rollback_scene_change",{planId:restoreSet.planId});
+  assert.equal(await readFile(scriptPath,"utf8"),restartContent+"\n# edit while editor is closed\n");
+  assert.equal(await readFile(path.join(fixtureRoot,"playtest.tscn"),"utf8"),savedScene+"\n");
+  await assist("file_checkpoints",{request:{action:"delete",id:fileSet.id}});
+  stage("multi-file checkpoint restore, conflict and rollback complete");
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    const locked = path.join(fixtureRoot, "z_locked");
+    await mkdir(locked);
+    const secondFile = path.join(locked, "later.gd");
+    await writeFile(secondFile, "extends Node\n");
+    const pair = await assist("file_checkpoints",{request:{action:"create",paths:["res://diagnostic_scene.gd","res://z_locked/later.gd"]}});
+    await writeFile(secondFile, "extends Node2D\n");
+    await writeFile(scriptPath, restartContent);
+    const denied = await assist("preview_scene_change",{reason:"Test second file failure",operation:{kind:"checkpoint.restore",id:pair.id}});
+    await assist("confirm_scene_change",{planId:denied.planId,expectedRevision:denied.expectedRevision});
+    const mode = statSync(locked).mode;
+    try {
+      chmodSync(locked,0o555);
+      await expectToolError("apply_scene_change",{projectRoot:fixtureRoot,planId:denied.planId},/OPERATION_REJECTED[\s\S]*later.gd/);
+    } finally {chmodSync(locked,mode);}
+    assert.equal(await readFile(scriptPath,"utf8"),restartContent);
+    assert.equal(await readFile(secondFile,"utf8"),"extends Node2D\n");
+    stage("second file write failure compensated");
+  }
   console.log("Godot runtime smoke passed");
 } catch (error) {
   console.error("Godot output:\n" + godotOutputRef.value);

@@ -177,7 +177,7 @@ npm run build
 
 2026-09-30 已完成诊断关联：Godot warning/error 可携带 source、line、NodePath 和受限 repair hint；MCP 会关联最近 mutation operation，并生成下一份 preview plan。
 
-当前刻意未开放任意 GDScript、shell、Python、任意文件写入、批量操作或任意 Godot RPC；脚本、资源和项目设置只提供各自受限且带 revision guard 的操作。
+当前只允许 2–10 项内存场景操作组成一个批量计划，统一确认，失败时逆序补偿。保存、脚本、资源、文件快照恢复和项目设置使用独立的版本检查和计划。未开放任意 GDScript、shell、Python、任意文件写入或任意 Godot RPC。
 
 2026-09-30 已完成受限 script.replace_range：读取 .gd 快照、校验行范围和文件 revision，返回 before/after diff，并通过临时文件原子替换与原始内容 rollback。
 

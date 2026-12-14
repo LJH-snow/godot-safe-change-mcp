@@ -5,6 +5,8 @@ export const safeNodeTypeSchema = z.enum([
   "Node2D",
   "Control",
   "Label",
+  "Button",
+  "VBoxContainer",
   "ColorRect",
   "Sprite2D",
   "Marker2D",
@@ -320,6 +322,14 @@ export const sceneDetachScriptSchema = z
   })
   .strict();
 
+export const checkpointIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const fileComparisonSchema = z.object({
+  id: checkpointIdSchema,
+  revision: checkpointIdSchema,
+  paths: z.array(z.string()).min(1).max(10),
+  changes: z.array(z.object({ path: z.string(), before: z.string(), after: z.string() })).max(10),
+});
+
 export const sceneSaveSchema = z
   .object({
     kind: z.literal("scene.save"),
@@ -479,6 +489,7 @@ export const changeOperationSchema = z.union([
   sceneAttachScriptSchema,
   sceneDetachScriptSchema,
   sceneSaveSchema,
+  z.strictObject({ kind: z.literal("checkpoint.restore"), id: checkpointIdSchema }),
   resourceReplaceReferenceSchema,
   inputActionAddKeySchema,
   inputActionRemoveKeySchema,
@@ -490,11 +501,29 @@ export const changeOperationSchema = z.union([
   scriptCreateFileSchema,
 ]);
 
-export const previewSceneChangeInputSchema = z.object({
-  projectRoot: z.string().min(1),
-  reason: z.string().min(1).max(500),
-  operation: changeOperationSchema,
-});
+/** Most operations one change plan may carry; see docs/design/multi-operation-plans.md. */
+export const MAX_OPERATIONS_PER_PLAN = 10;
+
+export const previewSceneChangeInputSchema = z
+  .object({
+    projectRoot: z.string().min(1),
+    reason: z.string().min(1).max(500),
+    operation: changeOperationSchema
+      .optional()
+      .describe("One operation. Give either operation or operations."),
+    operations: z
+      .array(changeOperationSchema)
+      .min(2)
+      .max(MAX_OPERATIONS_PER_PLAN)
+      .optional()
+      .describe(
+        "2-10 scene operations applied in order as one all-or-nothing plan with a single confirmation and rollback. " +
+          "Only in-memory scene operations (scene.* except scene.save) can be combined.",
+      ),
+  })
+  .refine((input) => (input.operation === undefined) !== (input.operations === undefined), {
+    message: "Give exactly one of operation or operations.",
+  });
 
 export const confirmChangeInputSchema = z.object({
   projectRoot: z.string().min(1),
@@ -781,48 +810,50 @@ const scenePropertyDiffBase = {
   kind: z.literal("scene.set_property"),
   target: z.string().min(1),
   summary: z.string().min(1),
+  /** Set when an earlier operation of the same plan creates the node, so `before` is not known. */
+  createdInPlan: z.literal(true).optional(),
 };
 
 const scenePropertyDiffVisibleSchema = z.object({
   ...scenePropertyDiffBase,
   property: z.literal("visible"),
-  before: z.boolean(),
+  before: z.boolean().optional(),
   after: z.boolean(),
 }).strict();
 const scenePropertyDiffPositionSchema = z.object({
   ...scenePropertyDiffBase,
   property: z.literal("position"),
-  before: positionSchema,
+  before: positionSchema.optional(),
   after: positionSchema,
 }).strict();
 const scenePropertyDiffRotationDegreesSchema = z.object({
   ...scenePropertyDiffBase,
   property: z.literal("rotation_degrees"),
-  before: rotationDegreesSchema,
+  before: rotationDegreesSchema.optional(),
   after: rotationDegreesSchema,
 }).strict();
 const scenePropertyDiffScaleSchema = z.object({
   ...scenePropertyDiffBase,
   property: z.literal("scale"),
-  before: scaleSchema,
+  before: scaleSchema.optional(),
   after: scaleSchema,
 }).strict();
 const scenePropertyDiffSizeSchema = z.object({
   ...scenePropertyDiffBase,
   property: z.literal("size"),
-  before: sizeSchema,
+  before: sizeSchema.optional(),
   after: sizeSchema,
 }).strict();
 const scenePropertyDiffTextSchema = z.object({
   ...scenePropertyDiffBase,
   property: z.literal("text"),
-  before: z.string().max(10000),
+  before: z.string().max(10000).optional(),
   after: z.string().max(10000),
 }).strict();
 const scenePropertyDiffColorSchema = z.object({
   ...scenePropertyDiffBase,
   property: z.literal("color"),
-  before: colorSchema,
+  before: colorSchema.optional(),
   after: colorSchema,
 }).strict();
 
@@ -868,6 +899,7 @@ export const changeDiffSchema = z.union([
   sceneAttachScriptDiffSchema,
   sceneDetachScriptDiffSchema,
   sceneSaveDiffSchema,
+  fileComparisonSchema.extend({kind:z.literal("checkpoint.restore"), target:z.string(), summary:z.string()}),
   resourceReferenceDiffSchema,
   inputActionDiffSchema,
   inputActionRemoveKeyDiffSchema,
@@ -887,8 +919,10 @@ export const changePlanSchema = z.object({
   expectedFileRevision: z.string().nullable(),
   mode: z.literal("preview"),
   reason: z.string().min(1),
-  operations: z.array(changeOperationSchema).min(1),
-  diff: z.array(changeDiffSchema).min(1),
+  operations: z.array(changeOperationSchema).min(1).max(MAX_OPERATIONS_PER_PLAN),
+  /** Per-operation file revisions of a multi-operation plan; null where an operation reads no file. */
+  expectedFileRevisions: z.array(z.string().min(1).nullable()).optional(),
+  diff: z.array(changeDiffSchema).min(1).max(MAX_OPERATIONS_PER_PLAN),
 });
 
 export const confirmedChangeSchema = z.object({
