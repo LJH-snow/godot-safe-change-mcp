@@ -1,0 +1,20 @@
+[gd_scene load_steps=2 format=3]
+
+[sub_resource type="GDScript" id="Start"]
+script/source = "extends Button
+func _ready():
+    pressed.connect(func(): text = 'Ready')
+func _input(event):
+    if event.is_action_pressed('ui_right') and text == 'Ready':
+        text = 'Playing'
+"
+
+[node name="Demo" type="Control"]
+
+[node name="Start" type="Button" parent="."]
+offset_left = 24.0
+offset_top = 20.0
+offset_right = 180.0
+offset_bottom = 68.0
+text = "Start"
+script = SubResource("Start")

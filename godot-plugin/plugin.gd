@@ -9,6 +9,8 @@ const ALLOWED_NODE_TYPES := {
     "Node2D": true,
     "Control": true,
     "Label": true,
+    "Button": true,
+    "VBoxContainer": true,
     "ColorRect": true,
     "Sprite2D": true,
     "Marker2D": true,
@@ -34,6 +36,25 @@ const CHANGE_LOCK_SCHEMA_VERSION := "0.1"
 const CHANGE_LOCK_TTL_SECONDS := 30.0
 # Rollbackable applied plans held by this editor (the live top plus the stack below it).
 const MAX_APPLIED_PLANS := 20
+# Most operations one change plan may carry; only in-memory scene operations combine.
+const MAX_OPERATIONS_PER_PLAN := 10
+const BATCHABLE_OPERATION_KINDS := [
+    "scene.create_node",
+    "scene.delete_node",
+    "scene.rename_node",
+    "scene.reparent_node",
+    "scene.duplicate_node",
+    "scene.reorder_node",
+    "scene.instantiate_scene",
+    "scene.set_property",
+    "scene.attach_script",
+    "scene.detach_script",
+    "scene.connect_signal",
+    "scene.disconnect_signal",
+    "scene.add_group",
+    "scene.remove_group",
+    "scene.set_unique_name",
+]
 # Every field that describes the latest applied plan. A new apply snapshots these
 # into applied_stack so older plans stay rollbackable in last-in, first-out order.
 const APPLIED_STATE_FIELDS := [
@@ -45,10 +66,12 @@ const APPLIED_STATE_FIELDS := [
     "last_applied_undo_action",
     "last_applied_undo_label",
     "last_applied_scene_path",
+    "last_batch_positions",
     "last_script_path",
     "last_script_original_content",
     "last_script_applied_revision",
     "last_script_did_not_exist",
+    "last_backup_id",
     "last_resource_path",
     "last_resource_original_content",
     "last_resource_applied_revision",
@@ -71,6 +94,17 @@ const APPLIED_STATE_FIELDS := [
     "last_project_setting_recovery_phase",
 ]
 
+var review := preload("res://addons/godot-safe-change-bridge/review_dock.gd").new()
+const FileCheckpoints := preload("res://addons/godot-safe-change-bridge/file_checkpoints.gd")
+var last_backup_id := ""
+const Visual := preload("res://addons/godot-safe-change-bridge/visual.gd")
+var next_review_check := 0
+var test_steps: Array = []
+var replay_status := ""
+var replay_stop := Button.new()
+var test_id := ""
+var test_session := -1
+var test_report: Dictionary = {}
 var dock: PanelContainer
 var status_label: Label
 var bridge_server: SafeChangeBridgeServer
@@ -88,6 +122,8 @@ var last_applied_undo_version := -1
 var last_applied_undo_action := -1
 var last_applied_undo_label := ""
 var last_applied_scene_path := ""
+# Scene UndoRedo position after each operation of a multi-operation plan, in apply order.
+var last_batch_positions: Array = []
 var last_script_path := ""
 var last_script_original_content := ""
 var last_script_applied_revision := ""
@@ -161,6 +197,12 @@ func _process(_delta: float) -> void:
     if bridge_server != null:
         bridge_server.poll()
     _update_run_state()
+    if review.decision in ["pending", "approved"] and Time.get_ticks_msec() >= next_review_check:
+        next_review_check = Time.get_ticks_msec() + 1500
+        var root := EditorInterface.get_edited_scene_root()
+        review.update_revision(_current_revision(root, root.scene_file_path if root != null else ""))
+    if not test_id.is_empty() and Time.get_ticks_msec() - run_started_at > 30000:
+        _finish_test()
     _refresh_status_label()
 
 func handle_bridge_request(method: String, path: String, body: Variant) -> Dictionary:
@@ -172,14 +214,94 @@ func handle_bridge_request(method: String, path: String, body: Variant) -> Dicti
         return project_error
 
     match path:
+        "/v1/doctor":
+            var config := ConfigFile.new()
+            config.load("res://addons/godot-safe-change-bridge/plugin.cfg")
+            var scene := EditorInterface.get_edited_scene_root()
+            return _success("report", {
+                "plugin": config.get_value("plugin", "version", "unknown"),
+                "engine": Engine.get_version_info().string,
+                "display": DisplayServer.get_name(),
+                "scene": scene.scene_file_path if scene else "",
+                "autoload": _has_playtest(),
+                "running": EditorInterface.is_playing_scene(),
+                "approval": review.require_approval.button_pressed,
+            })
+        "/v1/checkpoints":
+            var action: Variant = body.get("action")
+            var id := String(body.get("id", ""))
+            if action == "create" and body.get("paths") is Array:
+                id = FileCheckpoints.save(FileCheckpoints.read_set(body.paths))
+                if id.is_empty():
+                    return _failure("OPERATION_REJECTED", "Check the project paths, file types and combined 512 KiB limit.")
+                return _success("report", {"id":id, "paths":body.paths})
+            if action == "list":
+                var ids := []
+                var directory := DirAccess.open(FileCheckpoints.DIRECTORY)
+                if directory != null:
+                    for file in directory.get_files():
+                        if file.ends_with(".json") and FileCheckpoints.valid_id(file.get_basename()):
+                            ids.append(file.get_basename())
+                return _success("report", {"ids":ids})
+            if action == "compare":
+                var comparison := FileCheckpoints.compare(id)
+                if not comparison.is_empty():
+                    return _success("report", comparison)
+            if action == "delete" and FileCheckpoints.valid_id(id):
+                var in_use := [last_backup_id, last_resource_applied_revision]
+                for entry in applied_stack:
+                    in_use.append(entry.last_backup_id)
+                    in_use.append(entry.last_resource_applied_revision)
+                if in_use.has(id):
+                    return _failure("PROJECT_BUSY", "An undo entry still needs this checkpoint.", 409)
+                if DirAccess.remove_absolute(FileCheckpoints.DIRECTORY.path_join(id + ".json")) == OK:
+                    return _success("report", {"deleted":id})
+            return _failure("VALIDATION_FAILED", "Unknown checkpoint or unavailable files.")
+        "/v1/viewport":
+            if DisplayServer.get_name() == "headless":
+                return _failure("OPERATION_REJECTED", "A rendered editor viewport is required.")
+            var viewport := EditorInterface.get_editor_viewport_2d()
+            if viewport == null or viewport.get_texture() == null:
+                return _failure("OPERATION_REJECTED", "2D viewport unavailable.")
+            var image := viewport.get_texture().get_image()
+            if image == null or image.is_empty():
+                return _failure("OPERATION_REJECTED", "No rendered frame.")
+            return _success("report", Visual.encode(image))
+        "/v1/layout":
+            var root := EditorInterface.get_edited_scene_root()
+            var paths: Variant = body.get("paths")
+            if root == null or not paths is Array or paths.is_empty() or paths.size() > 64:
+                return _failure("VALIDATION_FAILED", "Select 1-64 controls in an open scene.")
+            for target in paths:
+                if not target is String or not _is_safe_node_path(target):
+                    return _failure("VALIDATION_FAILED", "Invalid control path.")
+            return _success("report", Visual.layout(root, paths))
+        "/v1/playtest":
+            return _playtest(body)
+        "/v1/review":
+            if body.has("plan"):
+                var plan: Variant = body.plan
+                if not plan is Dictionary or not plan.get("planId") is String or not plan.get("reason") is String or not plan.get("operations") is Array or not plan.get("diff") is Array or plan.operations.size() != plan.diff.size() or plan.diff.is_empty() or plan.diff.size() > MAX_OPERATIONS_PER_PLAN:
+                    return _failure("VALIDATION_FAILED", "Invalid dock preview.")
+                for i in range(plan.diff.size()):
+                    if not plan.operations[i] is Dictionary or not plan.diff[i] is Dictionary or not plan.diff[i].get("summary") is String or not plan.diff[i].get("kind") is String:
+                        return _failure("VALIDATION_FAILED", "Invalid dock entry.")
+                review.present(plan)
+            return _success("report", {"planId": review.plan.get("planId", ""), "decision": review.decision, "rollbackRequest": review.rollback_request, "approvalRequired": review.require_approval.button_pressed})
         "/v1/context":
             return _success("context", _editor_context())
         "/v1/changes/apply":
-            return _apply_change(body)
+            var applied := _apply_change(body)
+            review.update_stack(_applied_plan_ids())
+            return applied
         "/v1/changes/rollback":
-            return _rollback_change(body)
+            var result := _rollback_change(body)
+            review.update_stack(_applied_plan_ids())
+            return result
         "/v1/changes/accept":
-            return _accept_change(body)
+            var accepted := _accept_change(body)
+            review.update_stack(_applied_plan_ids())
+            return accepted
         "/v1/search":
             return _search_project(body)
         "/v1/scripts/read":
@@ -1048,13 +1170,30 @@ func _create_dock() -> void:
 
     status_label = Label.new()
     status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    dock.add_child(status_label)
+    dock.add_child(review)
+    review.add_child(status_label)
+    review.move_child(status_label, 0)
+    replay_stop.text = "Stop playtest"
+    replay_stop.hide()
+    replay_stop.pressed.connect(func():
+        if not test_id.is_empty() and run_id == test_id:
+            test_report = {"passed":false, "error":"Stopped in Safe Change dock"}
+            EditorInterface.stop_playing_scene()
+            replay_stop.disabled = true
+    )
+    review.add_child(replay_stop)
+    review.move_child(replay_stop, 1)
     add_control_to_dock(DOCK_SLOT_LEFT_BL, dock)
 
 func _refresh_status_label() -> void:
     if status_label == null:
         return
-    status_label.text = "Godot Safe Change Bridge\nHTTP: " + bridge_status + "\nRun: " + run_status
+    var text := "Safe Change    •    " + bridge_status + "    /    " + run_status
+    text += "\nSafePlaytest  " + ("ready" if _has_playtest() else "off") + "   •   " + DisplayServer.get_name()
+    if not replay_status.is_empty():
+        text += "\n" + replay_status
+    if status_label.text != text:
+        status_label.text = text
 
 func _validate_project(body: Variant) -> Dictionary:
     if typeof(body) != TYPE_DICTIONARY:
@@ -1113,6 +1252,7 @@ func _editor_context() -> Dictionary:
         "selection": selection,
         "openResources": open_resources,
         "editorSessionId": editor_session_id,
+        "capabilities": {"maxOperationsPerPlan": MAX_OPERATIONS_PER_PLAN, "reviewDock": true},
         "projectSettingRecovery": _project_setting_recovery_status(),
         "run": {
             "status": run_status,
@@ -1162,8 +1302,12 @@ func _safe_node_properties(node: Node) -> Dictionary:
         properties["rotation_degrees"] = node.rotation_degrees
         properties["scale"] = {"x": node.scale.x, "y": node.scale.y}
     if node is Control:
-        properties["size"] = {"x": node.size.x, "y": node.size.y}
-    if node is Label:
+        # Godot grows a Control to its minimum size one frame later (deferred update_minimum_size),
+        # e.g. right after a Label's text changes; report the settled size so the scene revision
+        # does not depend on whether that frame has run yet.
+        var settled_size: Vector2 = node.size.max(node.get_combined_minimum_size())
+        properties["size"] = {"x": settled_size.x, "y": settled_size.y}
+    if (node is Label or node is Button):
         properties["text"] = node.text
     if node is ColorRect:
         properties["color"] = {
@@ -1509,6 +1653,9 @@ func _validate_change_request(request_body: Dictionary) -> Dictionary:
             return _failure("VALIDATION_FAILED", "scene.detach_script contains unsupported or missing fields.")
         if not _is_safe_node_path(String(operation["nodePath"])):
             return _failure("UNSAFE_OPERATION", "Only safe scene node paths can have scripts detached.")
+    elif kind == "checkpoint.restore":
+        if not _has_exact_keys(operation, ["kind", "id"]) or not FileCheckpoints.valid_id(String(operation.id)):
+            return _failure("VALIDATION_FAILED", "Expected a checkpoint digest.")
     elif kind == "scene.save":
         if not _has_exact_keys(operation, ["kind", "scenePath"]):
             return _failure("VALIDATION_FAILED", "scene.save contains unsupported or missing fields.")
@@ -1576,6 +1723,8 @@ func _validate_change_request(request_body: Dictionary) -> Dictionary:
     return {}
 
 func _apply_change(body: Variant) -> Dictionary:
+    if not review.allows(body):
+        return _failure("CONFIRMATION_REQUIRED", "Review this exact plan in the Godot dock before applying.", 409)
     var prepared := _prepare_change_mutation("apply")
     if not prepared.is_empty():
         return prepared
@@ -1583,6 +1732,7 @@ func _apply_change(body: Variant) -> Dictionary:
     var result_body: Dictionary = result["body"]
     if bool(result_body.get("ok", false)) and typeof(result_body.get("report")) == TYPE_DICTIONARY:
         result_body["report"]["editorSessionId"] = editor_session_id
+        review.mark_applied(String(body.planId))
     _release_change_lock()
     return result
 
@@ -1676,6 +1826,9 @@ func _accept_change(body: Variant) -> Dictionary:
 
 func _dispatch_apply_change(body: Variant) -> Dictionary:
     var request_body: Dictionary = body
+    var requested_operations: Variant = request_body.get("operations", [])
+    if typeof(requested_operations) == TYPE_ARRAY and requested_operations.size() > 1:
+        return _apply_scene_batch(request_body)
     var request_error := _validate_change_request(request_body)
     if not request_error.is_empty():
         return request_error
@@ -1743,8 +1896,20 @@ func _dispatch_apply_change(body: Variant) -> Dictionary:
             {"planId": last_applied_plan_id},
         )
 
+    if String(operation.get("kind", "")) == "checkpoint.restore":
+        var backup := String(request_body.get("expectedFileRevision", ""))
+        var restored := FileCheckpoints.restore(operation.id, backup)
+        if restored.has("error"):
+            return _failure(restored.error, "Checkpoint restore failed. Inspect file revisions and any remaining paths.", 409, restored)
+        _clear_scene_action_state()
+        _clear_file_action_state()
+        last_backup_id = backup
+        last_applied_kind = "checkpoint"
+        last_applied_plan_id = request_body.planId
+        last_applied_revision = actual_revision
+        last_resource_applied_revision = operation.id
+        return _success("report", {"schemaVersion":"0.2", "planId":last_applied_plan_id, "revision":actual_revision, "fileRevision":operation.id, "operationCount":1, "status":"applied", "undoLabel":"Restore file checkpoint"})
     if String(operation.get("kind", "")) == "script.replace_range":
-
         return _apply_script_change(request_body, scene_root, scene_path)
     if String(operation.get("kind", "")) == "script.create_file":
         return _apply_script_create(request_body, scene_root, scene_path)
@@ -1867,6 +2032,8 @@ func _apply_scene_property_change(request_body: Dictionary, scene_root: Node, sc
     if node == null:
         return _failure("VALIDATION_FAILED", "The requested scene node does not exist.")
 
+    if property == "size" and node.get_parent() is VBoxContainer:
+        return _failure("VALIDATION_FAILED", "The parent VBoxContainer controls this node's size.")
     var converted = _property_value(node, property, operation.get("value"))
     if converted == null:
         return _failure("UNSAFE_OPERATION", "The requested node property is not allowlisted for this node type.")
@@ -2382,7 +2549,7 @@ func _read_resource_snapshot(resource_path: String) -> Dictionary:
 func _property_value(node: Node, property: String, value: Variant):
     if property == "visible" and node is CanvasItem and typeof(value) == TYPE_BOOL:
         return value
-    if property == "text" and node is Label and typeof(value) == TYPE_STRING and String(value).length() <= 10000:
+    if property == "text" and (node is Label or node is Button) and typeof(value) == TYPE_STRING and String(value).length() <= 10000:
         return value
     if property == "position" and node is Node2D and _is_valid_point(value, -1000000.0, 1000000.0):
         var position: Dictionary = value
@@ -2408,7 +2575,7 @@ func _property_value(node: Node, property: String, value: Variant):
 func _property_snapshot(node: Node, property: String):
     if property == "visible" and node is CanvasItem:
         return node.visible
-    if property == "text" and node is Label:
+    if property == "text" and (node is Label or node is Button):
         return node.text
     if property == "position" and node is Node2D:
         return {"x": node.position.x, "y": node.position.y}
@@ -2441,8 +2608,10 @@ func _clear_scene_action_state() -> void:
     last_applied_undo_action = -1
     last_applied_undo_label = ""
     last_applied_scene_path = ""
+    last_batch_positions = []
 
 func _clear_file_action_state() -> void:
+    last_backup_id = ""
     last_script_path = ""
     last_script_original_content = ""
     last_script_applied_revision = ""
@@ -2665,6 +2834,14 @@ func _dispatch_rollback_change(body: Variant) -> Dictionary:
             {"expectedRevision": last_applied_revision, "actualRevision": actual_revision},
         )
 
+    if last_applied_kind == "checkpoint":
+        if request_body.get("expectedFileRevision") != last_resource_applied_revision:
+            return _failure("REVISION_CONFLICT", "The active checkpoint changed.", 409)
+        var restored := FileCheckpoints.restore(last_backup_id, last_resource_applied_revision)
+        if restored.has("error"):
+            return _failure(restored.error, "Checkpoint rollback failed.", 409, restored)
+        _clear_applied_state()
+        return _success("report", {"schemaVersion":"0.2", "planId":plan_id, "revision":actual_revision, "fileRevision":restored.revision, "status":"rolled_back", "undoLabel":"Undo file checkpoint"})
     if last_applied_kind == "script":
         return _rollback_script_change(request_body, scene_root, scene_path, plan_id)
     if last_applied_kind == "resource":
@@ -2700,11 +2877,209 @@ func _dispatch_rollback_change(body: Variant) -> Dictionary:
                 "actualLabel": current_label,
             },
         )
+    if last_applied_kind == "scene_batch":
+        return _rollback_scene_batch(scene_root, scene_path, plan_id)
     if not scene_undo_redo.undo():
         return _failure("ROLLBACK_FAILED", "Godot could not undo the applied scene change.", 409)
 
     var rollback_revision := _current_revision(scene_root, scene_path)
     var undo_label := last_applied_undo_label
+    _clear_applied_state()
+    return _success("report", {
+        "schemaVersion": "0.2",
+        "planId": plan_id,
+        "status": "rolled_back",
+        "revision": rollback_revision,
+        "undoLabel": undo_label,
+    })
+
+func _scene_undo_position(scene_root: Node) -> Dictionary:
+    var undo_manager := get_undo_redo()
+    var history_id := undo_manager.get_object_history_id(scene_root)
+    var scene_undo_redo: UndoRedo = undo_manager.get_history_undo_redo(history_id)
+    return {
+        "historyId": history_id,
+        "version": scene_undo_redo.get_version(),
+        "action": scene_undo_redo.get_current_action(),
+    }
+
+# Undoes recorded operations newest first. Each undo must find the scene history exactly
+# where that operation left it, so another action is never undone; positions keeps what remains.
+func _undo_batch_positions(scene_root: Node, positions: Array) -> Dictionary:
+    var undone := 0
+    while not positions.is_empty():
+        var expected: Dictionary = positions.back()
+        var current := _scene_undo_position(scene_root)
+        if int(current["historyId"]) != int(expected["historyId"]) \
+            or int(current["version"]) != int(expected["version"]) \
+            or int(current["action"]) != int(expected["action"]):
+            return {"ok": false, "undone": undone, "expected": expected, "actual": current}
+        var scene_undo_redo: UndoRedo = get_undo_redo().get_history_undo_redo(int(expected["historyId"]))
+        if not scene_undo_redo.undo():
+            return {"ok": false, "undone": undone, "expected": expected, "actual": current}
+        positions.pop_back()
+        undone += 1
+    return {"ok": true, "undone": undone}
+
+# Applies 2-10 scene operations as one plan: each goes through the single-operation
+# dispatcher against the live scene, and a failure undoes the operations already committed.
+func _apply_scene_batch(request_body: Dictionary) -> Dictionary:
+    if not _has_exact_keys(request_body, ["projectRoot", "planId", "expectedRevision", "operations"], ["expectedFileRevisions"]):
+        return _failure("VALIDATION_FAILED", "The change request contains unsupported or missing fields.")
+    if typeof(request_body.get("projectRoot")) != TYPE_STRING or String(request_body["projectRoot"]) == "":
+        return _failure("VALIDATION_FAILED", "projectRoot is required.")
+    var plan_id := String(request_body.get("planId", ""))
+    if not _is_safe_plan_id(plan_id):
+        return _failure("VALIDATION_FAILED", "planId contains unsupported characters.")
+    var operations: Array = request_body["operations"]
+    if operations.size() < 2 or operations.size() > MAX_OPERATIONS_PER_PLAN:
+        return _failure(
+            "UNSAFE_OPERATION",
+            "A change plan may combine at most %d scene operations." % MAX_OPERATIONS_PER_PLAN,
+            400,
+            {"operationCount": operations.size(), "maxOperationsPerPlan": MAX_OPERATIONS_PER_PLAN},
+        )
+    var file_revisions: Array = []
+    if request_body.has("expectedFileRevisions"):
+        if typeof(request_body["expectedFileRevisions"]) != TYPE_ARRAY or request_body["expectedFileRevisions"].size() != operations.size():
+            return _failure("VALIDATION_FAILED", "expectedFileRevisions must list one entry per operation.")
+        file_revisions = request_body["expectedFileRevisions"]
+    else:
+        file_revisions.resize(operations.size())
+    for index in range(operations.size()):
+        var revision: Variant = file_revisions[index]
+        if revision != null and (typeof(revision) != TYPE_STRING or String(revision) == ""):
+            return _failure("VALIDATION_FAILED", "expectedFileRevisions entries must be null or non-empty strings.", 400, {"operationIndex": index})
+        var operation: Variant = operations[index]
+        var kind := String(operation.get("kind", "")) if typeof(operation) == TYPE_DICTIONARY else ""
+        if not BATCHABLE_OPERATION_KINDS.has(kind):
+            return _failure(
+                "UNSAFE_OPERATION",
+                "Only in-memory scene operations can be combined into one change plan.",
+                400,
+                {"operationIndex": index, "kind": kind},
+            )
+    if last_project_setting_pending_recovery:
+        return _failure(
+            "PROJECT_BUSY",
+            "A previous project setting persistence operation still requires recovery; resolve it before applying another change.",
+            409,
+            {"phase": last_project_setting_recovery_phase},
+        )
+
+    var scene_root := EditorInterface.get_edited_scene_root()
+    if scene_root == null:
+        return _failure("VALIDATION_FAILED", "A current scene is required before applying a change.")
+    var scene_path := String(scene_root.scene_file_path)
+    var expected_revision := String(request_body.get("expectedRevision", ""))
+    var actual_revision := _current_revision(scene_root, scene_path)
+    if expected_revision == "" or expected_revision != actual_revision:
+        return _failure(
+            "REVISION_CONFLICT",
+            "The current editor revision does not match the requested revision.",
+            409,
+            {"expectedRevision": expected_revision, "actualRevision": actual_revision},
+        )
+    if last_applied_plan_id != "":
+        return _failure(
+            "PLAN_ALREADY_APPLIED",
+            "The plan is already applied through this editor bridge.",
+            409,
+            {"planId": last_applied_plan_id},
+        )
+
+    var positions := []
+    for index in range(operations.size()):
+        var operation_request := {
+            "projectRoot": request_body["projectRoot"],
+            "planId": plan_id,
+            "expectedRevision": _current_revision(scene_root, scene_path),
+            "operations": [operations[index]],
+        }
+        if file_revisions[index] != null:
+            operation_request["expectedFileRevision"] = String(file_revisions[index])
+        var result := _dispatch_apply_change(operation_request)
+        var result_body: Dictionary = result["body"]
+        if not bool(result_body.get("ok", false)):
+            _clear_applied_state()
+            var undo_result := _undo_batch_positions(scene_root, positions)
+            var operation_error: Dictionary = result_body.get("error", {})
+            if not bool(undo_result["ok"]):
+                return _failure(
+                    "ROLLBACK_FAILED",
+                    "Operation #%d failed and the operations before it could not all be undone; check the scene before continuing." % (index + 1),
+                    409,
+                    {
+                        "operationIndex": index,
+                        "undoneOperations": undo_result["undone"],
+                        "remainingOperations": positions.size(),
+                        "operationError": operation_error,
+                    },
+                )
+            var details: Variant = operation_error.get("details", {})
+            if typeof(details) != TYPE_DICTIONARY:
+                details = {}
+            details["operationIndex"] = index
+            details["undoneOperations"] = undo_result["undone"]
+            return _failure(
+                String(operation_error.get("code", "OPERATION_REJECTED")),
+                "Operation #%d: %s No operation of the plan remains applied." % [index + 1, String(operation_error.get("message", ""))],
+                int(result.get("status", 409)),
+                details,
+            )
+        positions.append({
+            "historyId": last_applied_undo_history_id,
+            "version": last_applied_undo_version,
+            "action": last_applied_undo_action,
+            "label": last_applied_undo_label,
+        })
+        _clear_applied_state()
+
+    var last_position: Dictionary = positions.back()
+    last_applied_plan_id = plan_id
+    last_applied_revision = _current_revision(scene_root, scene_path)
+    last_applied_kind = "scene_batch"
+    last_applied_scene_path = scene_path
+    last_applied_undo_history_id = int(last_position["historyId"])
+    last_applied_undo_version = int(last_position["version"])
+    last_applied_undo_action = int(last_position["action"])
+    last_applied_undo_label = String(last_position["label"])
+    last_batch_positions = positions
+    return _success("report", {
+        "schemaVersion": "0.2",
+        "planId": plan_id,
+        "status": "applied",
+        "revision": last_applied_revision,
+        "operationCount": positions.size(),
+        "undoLabel": last_applied_undo_label,
+    })
+
+func _rollback_scene_batch(scene_root: Node, scene_path: String, plan_id: String) -> Dictionary:
+    var positions: Array = last_batch_positions.duplicate(true)
+    var operation_count := positions.size()
+    var undo_label := last_applied_undo_label
+    var undo_result := _undo_batch_positions(scene_root, positions)
+    if not bool(undo_result["ok"]):
+        # Keep the operations that are still applied so the plan stays honest about its state.
+        last_batch_positions = positions
+        last_applied_revision = _current_revision(scene_root, scene_path)
+        if not positions.is_empty():
+            var top: Dictionary = positions.back()
+            last_applied_undo_version = int(top["version"])
+            last_applied_undo_action = int(top["action"])
+            last_applied_undo_label = String(top["label"])
+        return _failure(
+            "ROLLBACK_FAILED",
+            "Godot could not undo every operation of the plan; check the scene before continuing.",
+            409,
+            {
+                "planId": plan_id,
+                "operationCount": operation_count,
+                "undoneOperations": undo_result["undone"],
+                "remainingOperations": positions.size(),
+            },
+        )
+    var rollback_revision := _current_revision(scene_root, scene_path)
     _clear_applied_state()
     return _success("report", {
         "schemaVersion": "0.2",
@@ -3629,6 +4004,8 @@ func _undo_remove_node(parent: Node, node: Node) -> void:
         parent.remove_child(node)
 
 func _run_current_scene() -> Dictionary:
+    if not test_id.is_empty():
+        return _failure("PROJECT_BUSY", "A playtest is active.", 409)
     var scene_root := EditorInterface.get_edited_scene_root()
     if scene_root == null or String(scene_root.scene_file_path) == "":
         return _failure("VALIDATION_FAILED", "A saved current scene is required before running.")
@@ -3657,6 +4034,8 @@ func _run_scene(_scene: String, args: PackedStringArray) -> PackedStringArray:
     return adjusted_args
 
 func _run_specific_scene(body: Variant) -> Dictionary:
+    if not test_id.is_empty():
+        return _failure("PROJECT_BUSY", "A playtest is active.", 409)
     var scene_path := String(body.get("scenePath", ""))
     if not _is_safe_scene_path(scene_path):
         return _failure("VALIDATION_FAILED", "Only a res:// .tscn scene path without traversal is allowed.")
@@ -3719,7 +4098,13 @@ func _scene_fingerprint_at(node: Node, node_path: String) -> String:
     var script_resource: Variant = node.get_script()
     var script_path := String(script_resource.resource_path) if script_resource is Script else ""
     var fingerprint := node_path + ":" + String(node.name) + ":" + String(node.get_class()) + ":script=" + script_path
-    fingerprint += ":properties=" + JSON.stringify(_safe_node_properties(node))
+    var properties := _safe_node_properties(node)
+    # A VBox sorts its children on a later frame. Hash the layout inputs so
+    # the computed width of a short label does not invalidate an undo.
+    if node is Control and node.get_parent() is VBoxContainer:
+        properties.erase("size")
+        properties["layout"] = [node.custom_minimum_size, node.size_flags_horizontal, node.size_flags_vertical, node.size_flags_stretch_ratio]
+    fingerprint += ":properties=" + JSON.stringify(properties)
     for child in node.get_children():
         fingerprint += "[" + _scene_fingerprint_at(child, node_path + "/" + String(child.name) if node_path != "." else String(child.name)) + "]"
     return fingerprint
@@ -3741,3 +4126,50 @@ func _failure(code: String, message: String, status: int = 400, details: Variant
             },
         },
     }
+
+func _has_playtest() -> bool:
+    return String(ProjectSettings.get_setting("autoload/SafePlaytest", "")).trim_prefix("*") == "res://addons/godot-safe-change-bridge/playtest_runtime.gd"
+
+func _playtest(body: Dictionary) -> Dictionary:
+    if body.has("steps"):
+        var steps: Variant = body.steps
+        if not steps is Array or steps.is_empty() or steps.size() > 20:
+            return _failure("VALIDATION_FAILED", "Expected 1-20 steps.")
+        if not _has_playtest():
+            return _failure("OPERATION_REJECTED", "Install the optional SafePlaytest debug autoload first.")
+        if not test_id.is_empty():
+            return _failure("PROJECT_BUSY", "Finish the active playtest first.")
+        var started := _run_specific_scene(body)
+        if not started.body.ok:
+            return started
+        replay_stop.show()
+        replay_stop.disabled = false
+        replay_status = "Playtest · starting"
+        test_id = run_id
+        test_session = -1
+        test_steps = steps
+        test_report = {}
+        return _success("report", {"runId":test_id})
+    if test_id.is_empty() or test_id != body.get("runId") or run_id != test_id:
+        return _failure("RUN_FAILED", "Unknown playtest run.")
+    if body.get("stop") == true or not test_report.is_empty() or run_status in ["stopped", "failed"]:
+        return _finish_test()
+    return _success("report", {"runId":test_id, "pending":true})
+
+func _finish_test() -> Dictionary:
+    var data := test_report.duplicate(true)
+    if data.is_empty():
+        data = {"passed":false, "error":"No report from debug autoload before timeout or scene exit."}
+    data["runId"] = test_id
+    data["diagnostics"] = _run_diagnostics_snapshot()
+    if not diagnostics.errors.is_empty():
+        data["passed"] = false
+    if run_id == test_id and EditorInterface.is_playing_scene():
+        EditorInterface.stop_playing_scene()
+    replay_stop.hide()
+    replay_status = "Playtest · %s · %d/%d steps reported" % ["PASS" if data.get("passed") == true else "FAIL", data.get("steps", []).size() if data.get("steps") is Array else 0, test_steps.size()]
+    test_id = ""
+    test_session = -1
+    test_steps = []
+    test_report = {}
+    return _success("report", data)

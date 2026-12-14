@@ -18,11 +18,15 @@
 
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 
-Godot Safe Change MCP is an MCP server for AI-assisted Godot development. TypeScript owns contracts, preview plans, confirmation, task orchestration, and audit evidence; the Godot EditorPlugin owns live editor context, UndoRedo, run control, and diagnostics.
+Let your AI agent edit a Godot scene. Review the diff, approve the write, test the result in-game and restore the original file if needed.
 
-The server does not expose arbitrary Godot RPC. Every write follows a bounded lifecycle:
+[![Orbit Courier — a failed assertion, a reviewed repair, a real button click and a rollback](docs/assets/orbit-courier.gif)](examples/orbit/README.md)
 
-> Inspect context → preview a diff → confirm → acquire a project lease → apply through Godot UndoRedo → verify → rollback safely when needed
+**12 seconds in Orbit Courier** · Captured Godot frames with annotated steps and cursor. The source demo approves two known plans in a disposable project.
+
+[Play the demo](examples/orbit/README.md) · [Install](#quick-start) · [Tool guide](docs/WORKBENCH.md) · [Test report](docs/ORBIT_REPORT.md)
+
+<details><summary>Inspect the server and the basic change workflow</summary>
 
 <p align="center">
   <img src="docs/assets/mcp-inspector-tools.jpg" alt="MCP Inspector showing Godot Safe Change MCP tools" width="100%">
@@ -36,12 +40,22 @@ The server does not expose arbitrary Godot RPC. Every write follows a bounded li
 
 <p align="center"><sub>A real starter fixture workflow: context → search → preview → confirm → apply → rollback.</sub></p>
 
+</details>
+
 ## Why this project
 
 - **Intent-level tools, not arbitrary RPC**: create, move, instantiate, edit, run, and verify bounded Godot operations.
 - **Evidence for every write**: preview diff, expected revision, explicit confirmation, operation ID, UndoRedo report, and rollback evidence.
 - **Safe multi-window work**: project leases, heartbeat renewal, TTL takeover, and stable PROJECT_BUSY responses.
 - **Real Godot verification**: GitHub Actions runs the same EditorPlugin fixture against Godot 4.5.1 and 4.7.2.
+
+## Unreleased source features
+
+Use a matching server and the entire plugin folder. Pass `operations` to `preview_scene_change` to review 2–10 ordered in-memory edits as one plan. Keep saves and file writes separate. Inspect the tree in Godot, preview vertical menus with `preview_ui_menu`, check bounds with `verify_ui_layout`, find literal references with `analyze_change_impact`, and recover saved files across sessions with `file_checkpoints`.
+
+The optional `SafePlaytest` debug autoload adds input replay, assertions, screenshots and diagnostic repair previews. See [plugin setup](godot-plugin/README.md) and [workflow examples](docs/VERIFIED_WORKFLOW.md).
+
+[Watch the 8-second Godot dock demo with sample data](docs/assets/review-dock.gif)
 
 ## Quick Start
 
@@ -160,6 +174,10 @@ flowchart LR
 
 | Area | Tools and operations | What it covers |
 | --- | --- | --- |
+| Setup and references | `project_doctor`, `project_dependencies`, `analyze_change_impact`, `preview_safe_rename` | Setup advice, literal references and leaf rename preview |
+| Review and recovery | `preview_ui_menu`, `sync_editor_review`, `file_checkpoints`, `create_checkpoint`, `list_checkpoints`, `compare_checkpoint`, `preview_restore_checkpoint`, `delete_checkpoint` | Menus, dock decisions and file restoration |
+| Visual checks and replay | `verify_ui_layout`, `capture_editor_viewport`, `compare_screenshots`, `run_playtest`, `verify_feature` | Control bounds, input, screenshots and frame time |
+| Repairs and tasks | `diagnose_failure`, `preview_fix`, `run_repair_loop`, `plan_feature`, `list_tasks`, `generate_task_report` | Separate confirmations, retry limits and task progress |
 | Project intelligence | <code>project_overview</code>, <code>search_project</code>, <code>find_references</code> | Scenes, nodes, scripts, resources, signals, input actions, and reverse references. |
 | Editor context | <code>editor_context</code> | Full current scene tree with node groups, selected-node properties, open resources, run state, and diagnostics. |
 | Scene structure | create, delete, reparent, rename, duplicate, reorder, instantiate, connect/disconnect signal, add/remove group | Safe NodePaths, ownership, names, parent relationships, instance source paths, sibling indices, signal/method validation, and group membership checks; connections, disconnections, and group changes use Godot UndoRedo apply/rollback. |

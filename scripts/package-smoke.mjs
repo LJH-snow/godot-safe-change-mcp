@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -43,6 +43,10 @@ try {
     "README.md",
     "README.zh-CN.md",
     "bin/mcp-server.mjs",
+    "godot-plugin/review_dock.gd",
+    "godot-plugin/playtest_runtime.gd",
+    "godot-plugin/visual.gd",
+    "godot-plugin/file_checkpoints.gd",
     "godot-plugin/bridge_server.gd",
     "godot-plugin/diagnostics_debugger.gd",
     "godot-plugin/plugin.cfg",
@@ -51,6 +55,8 @@ try {
     "package.json",
     "PRIVACY.md",
   ]);
+  const missing = [...allowedPackagePaths].filter(file => !packagedPaths.includes(file));
+  if (missing.length) throw new Error("Release files missing: " + missing.join(", "));
   const forbiddenPrefixes = [
     "tests/",
     "src/",
@@ -95,6 +101,10 @@ try {
     "bin/mcp-server.mjs",
     ".mcp-use/build/index.js",
     "godot-plugin/plugin.gd",
+    "godot-plugin/review_dock.gd",
+    "godot-plugin/playtest_runtime.gd",
+    "godot-plugin/visual.gd",
+    "godot-plugin/file_checkpoints.gd",
     "godot-plugin/plugin.cfg",
   ];
   await Promise.all(requiredFiles.map((file) => access(path.join(installedRoot, file))));
@@ -105,6 +115,15 @@ try {
   const bundle = await import(pathToFileURL(path.join(installedRoot, ".mcp-use/build/index.js")).href);
   if (bundle.default === undefined) {
     throw new Error("The packaged MCP bundle does not expose a default server.");
+  }
+  const cfg = await readFile(path.join(installedRoot,"godot-plugin/plugin.cfg"),"utf8");
+  if (!cfg.includes(`version="${packageJson.version}"`)) throw new Error("Packaged plugin version mismatch");
+  if (packageJson.version.includes("-rc.")) {
+    if (process.env.GODOT_BIN) execFileSync(process.execPath,["tests/orbit-smoke.mjs"],{
+      env:{...nestedNpmEnvironment,ORBIT_PACKAGE_ROOT:installedRoot},stdio:"inherit"
+    });
+    await mkdir("dist", { recursive: true });
+    await copyFile(tarballPath,path.join("dist",path.basename(tarballPath)));
   }
   console.log(`Package smoke passed: ${packageJson.name}@${packageJson.version}`);
 } finally {

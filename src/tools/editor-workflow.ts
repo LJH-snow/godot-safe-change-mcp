@@ -59,7 +59,7 @@ export function registerPreviewSceneChangeTool(
     {
       name: "preview_scene_change",
       title: "Preview a Godot change",
-      description: "Create a reviewable preview for one allowlisted scene or project-setting operation.",
+      description: "Preview one allowed operation or 2-10 in-memory scene operations in order. Keep save and file changes separate.",
       inputSchema: previewSceneChangeInputSchema,
       outputSchema: changePlanSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },

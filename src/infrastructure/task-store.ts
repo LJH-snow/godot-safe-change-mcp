@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { readdir, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TaskState } from "../domain/task-contracts.js";
 import { taskStateSchema } from "../domain/task-contracts.js";
@@ -51,6 +51,23 @@ export class FileTaskStore {
     } catch {
       return null;
     }
+  }
+
+  async recent(projectRoot: string) {
+    const files = await readdir(this.tasksDir(projectRoot), {withFileTypes:true}).catch((error: NodeJS.ErrnoException) => {
+      if(error.code==='ENOENT') return [];
+      throw error;
+    });
+    const summaries = [];
+    for (const file of files) {
+      if (!file.isFile() || !/^[a-zA-Z0-9_-]{1,64}\.json$/.test(file.name)) continue;
+      const task = await this.load(projectRoot, file.name.slice(0,-5));
+      if (task && task.projectRoot===projectRoot && task.taskId+'.json'===file.name) {
+        const {taskId,title,status,updatedAt}=task;
+        summaries.push({taskId,title,status,updatedAt});
+      }
+    }
+    return summaries.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,50);
   }
 
   private tasksDir(projectRoot: string): string {

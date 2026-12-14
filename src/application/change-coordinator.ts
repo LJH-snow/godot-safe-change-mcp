@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   applyChangeInputSchema,
+  changeDiffSchema,
   changePlanSchema,
   confirmChangeInputSchema,
   previewSceneChangeInputSchema,
@@ -8,6 +9,7 @@ import {
   scriptPathSchema,
   sceneSetPropertySchema,
   type ApplyChangeInput,
+  type ChangeDiff,
   type ChangeOperation,
   type ChangePlan,
   type ConfirmChangeInput,
@@ -30,12 +32,15 @@ import type {
   RollbackReport,
   RunDiagnostics,
   RunSceneInput,
+  SceneNode,
+  SceneSignalsSnapshot,
   ScriptSnapshot,
 } from "../domain/contracts.js";
 import { previewRepairFromDiagnosticInputSchema, projectSettingSnapshotSchema } from "../domain/contracts.js";
 import { listAppliedPlansInputSchema, operationHistoryInputSchema } from "../domain/contracts.js";
 import { runSceneInputSchema } from "../domain/contracts.js";
 import { DomainError, ERROR_CODES } from "../domain/errors.js";
+import { SceneSimulation, isBatchableOperation, referencedNodePaths } from "./scene-simulation.js";
 import type { GodotBridge } from "../infrastructure/godot-bridge.js";
 import { normalizeProjectRoot } from "../infrastructure/project-root.js";
 import {
@@ -79,6 +84,16 @@ export interface ConfirmedChange {
 export interface RunCurrentSceneInput {
   projectRoot: string;
   timeoutMs?: number;
+}
+
+/** What describeOperation validates an operation against. */
+interface OperationPreviewEnvironment {
+  projectRoot: string;
+  scenePath: string;
+  nodes: readonly SceneNode[];
+  /** Whether an earlier operation of the same plan created the node at this path. */
+  createdInPlan(path: string): boolean;
+  readSignals(): Promise<SceneSignalsSnapshot>;
 }
 
 export const PLAN_PRUNE_INTERVAL_MS = 10 * 60 * 1000;
@@ -152,16 +167,22 @@ export class ChangeCoordinator {
     return this.bridge.readScript(await normalizeProjectRoot(projectRootInput), scriptPath);
   }
 
-  async previewSceneChange(input: PreviewSceneChangeInput): Promise<ChangePlan> {
+  async previewSceneChange(input: PreviewSceneChangeInput, requiredFileRevision?: string): Promise<ChangePlan> {
     return this.withAudit("preview", input.projectRoot, null, input, () =>
-      this.previewSceneChangeInternal(input),
+      this.previewSceneChangeInternal(input, requiredFileRevision),
     );
   }
 
-  private async previewSceneChangeInternal(input: PreviewSceneChangeInput): Promise<ChangePlan> {
+  private async previewSceneChangeInternal(input: PreviewSceneChangeInput, requiredFileRevision?: string): Promise<ChangePlan> {
     const parsedInput = previewSceneChangeInputSchema.parse(input);
     const projectRoot = await normalizeProjectRoot(parsedInput.projectRoot);
+    if (parsedInput.operations !== undefined) {
+      return this.previewOperationBatch(projectRoot, parsedInput.reason, parsedInput.operations);
+    }
     const operation = parsedInput.operation;
+    if (operation === undefined) {
+      throw new DomainError(ERROR_CODES.VALIDATION_FAILED, "Give exactly one of operation or operations.");
+    }
     const isProjectSettingOperation = operation.kind === "project.setting.set";
     const context = isProjectSettingOperation
       ? await this.requireConnectedBridge(projectRoot)
@@ -174,13 +195,147 @@ export class ChangeCoordinator {
         "A current scene is required before previewing a scene change.",
       );
     }
-    let planExpectedRevision = context.revision;
-    const fingerprint = JSON.stringify({
+    const planId = await this.allocatePlanId(
+      projectRoot,
+      JSON.stringify({
+        projectRoot,
+        expectedRevision: context.revision,
+        reason: parsedInput.reason,
+        operation,
+      }),
+    );
+    const described = await this.describeOperation(operation, {
+      projectRoot,
+      scenePath,
+      nodes: context.currentScene.nodes,
+      createdInPlan: () => false,
+      readSignals: () => this.readSceneSignalsAt(projectRoot, scenePath, context.revision),
+    });
+    const plan = changePlanSchema.parse({
+      schemaVersion: "0.2",
+      planId,
+      projectRoot,
+      expectedRevision: described.expectedRevision ?? context.revision,
+      expectedFileRevision: described.expectedFileRevision,
+      mode: "preview",
+      reason: parsedInput.reason,
+      operations: [operation],
+      diff: [described.diff],
+    });
+
+    if (requiredFileRevision !== undefined && plan.expectedFileRevision !== requiredFileRevision) {
+      throw new DomainError(ERROR_CODES.REVISION_CONFLICT, "File changed while preparing the restore preview.");
+    }
+    await this.planStore.save(projectRoot, { plan, state: "preview" });
+    if (context.capabilities?.reviewDock) await this.bridge.presentReview?.(plan);
+    void this.prunePlansIfDue(projectRoot);
+    return plan;
+  }
+
+  /**
+   * Previews 2-10 scene operations as one all-or-nothing plan. Each operation is
+   * validated against a model of the scene after the earlier operations, because
+   * the editor scene itself must not change during preview.
+   */
+  private async previewOperationBatch(
+    projectRoot: string,
+    reason: string,
+    operations: ChangeOperation[],
+  ): Promise<ChangePlan> {
+    operations.forEach((operation, operationIndex) => {
+      if (!isBatchableOperation(operation)) {
+        throw new DomainError(
+          ERROR_CODES.UNSAFE_OPERATION,
+          "Only in-memory scene operations can be combined into one change plan; " +
+            "preview " + operation.kind + " as its own plan.",
+          { operationIndex, kind: operation.kind },
+        );
+      }
+    });
+    const context = await this.requireConnectedContext(projectRoot);
+    const scenePath = context.currentScene.path ?? "";
+    if (scenePath === "") {
+      throw new DomainError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "A current scene is required before previewing a scene change.",
+      );
+    }
+    const maxOperationsPerPlan = context.capabilities?.maxOperationsPerPlan;
+    if (maxOperationsPerPlan === undefined || maxOperationsPerPlan < operations.length) {
+      throw new DomainError(
+        ERROR_CODES.VALIDATION_FAILED,
+        "The connected Godot plugin does not support plans with " + operations.length +
+          " operations; update the editor plugin or preview the operations one plan at a time.",
+        { operationCount: operations.length, maxOperationsPerPlan: maxOperationsPerPlan ?? null },
+      );
+    }
+
+    const simulation = new SceneSimulation(context.currentScene.nodes);
+    let baseSignals: SceneSignalsSnapshot | null = null;
+    const diff: ChangeDiff[] = [];
+    const expectedFileRevisions: (string | null)[] = [];
+    for (const [operationIndex, operation] of operations.entries()) {
+      try {
+        simulation.assertVisible(referencedNodePaths(operation), operationIndex);
+        if (operation.kind === "scene.connect_signal" || operation.kind === "scene.disconnect_signal") {
+          simulation.assertSignalNodesKnown([operation.sourcePath, operation.targetPath], operationIndex);
+        }
+        const described = await this.describeOperation(operation, {
+          projectRoot,
+          scenePath,
+          nodes: simulation.nodes,
+          createdInPlan: (path) => (simulation.find(path)?.createdInPlan ?? null) !== null,
+          readSignals: async () => {
+            baseSignals ??= await this.readSceneSignalsAt(projectRoot, scenePath, context.revision);
+            return simulation.signalSnapshot(baseSignals);
+          },
+        });
+        diff.push({
+          ...described.diff,
+          summary: "#" + (operationIndex + 1) + "/" + operations.length + " " + described.diff.summary,
+        });
+        expectedFileRevisions.push(described.expectedFileRevision);
+      } catch (error) {
+        if (error instanceof DomainError && !error.message.startsWith("Operation #")) {
+          const details =
+            error.details !== null && typeof error.details === "object" && !Array.isArray(error.details)
+              ? error.details
+              : {};
+          throw new DomainError(
+            error.code,
+            "Operation #" + (operationIndex + 1) + " (" + operation.kind + "): " + error.message,
+            { ...details, operationIndex },
+          );
+        }
+        throw error;
+      }
+      simulation.apply(operation, operationIndex);
+    }
+
+    const planId = await this.allocatePlanId(
+      projectRoot,
+      JSON.stringify({ projectRoot, expectedRevision: context.revision, reason, operations }),
+    );
+    const plan = changePlanSchema.parse({
+      schemaVersion: "0.2",
+      planId,
       projectRoot,
       expectedRevision: context.revision,
-      reason: parsedInput.reason,
-      operation,
+      expectedFileRevision: null,
+      expectedFileRevisions,
+      mode: "preview",
+      reason,
+      operations,
+      diff,
     });
+
+    await this.planStore.save(projectRoot, { plan, state: "preview" });
+    if (context.capabilities?.reviewDock) await this.bridge.presentReview?.(plan);
+    void this.prunePlansIfDue(projectRoot);
+    return plan;
+  }
+
+  private async allocatePlanId(projectRoot: string, fingerprint: string): Promise<string> {
     const basePlanId = createHash("sha256").update(fingerprint).digest("hex").slice(0, 20);
     let planId = basePlanId;
     let collision = 1;
@@ -188,6 +343,36 @@ export class ChangeCoordinator {
       planId = basePlanId + "-" + collision;
       collision += 1;
     }
+    return planId;
+  }
+
+  private async readSceneSignalsAt(
+    projectRoot: string,
+    scenePath: string,
+    revision: string | null,
+  ): Promise<SceneSignalsSnapshot> {
+    const signalSnapshot = await this.bridge.readSceneSignals(projectRoot);
+    if (signalSnapshot.path !== scenePath || signalSnapshot.revision !== revision) {
+      throw new DomainError(
+        ERROR_CODES.REVISION_CONFLICT,
+        "The scene changed while reading its signal declarations.",
+        { expectedRevision: revision, actualRevision: signalSnapshot.revision },
+      );
+    }
+    return signalSnapshot;
+  }
+
+  /**
+   * Validates one operation against a scene node list and builds its diff. A
+   * single-operation preview passes the editor context; a multi-operation
+   * preview passes the scene as modeled after the earlier operations.
+   */
+  private async describeOperation(
+    operation: ChangeOperation,
+    env: OperationPreviewEnvironment,
+  ): Promise<{ diff: ChangeDiff; expectedFileRevision: string | null; expectedRevision?: string }> {
+    const { projectRoot, scenePath } = env;
+    let planExpectedRevision: string | undefined;
     let expectedFileRevision: string | null = null;
     let diff;
     if (operation.kind === "scene.create_node") {
@@ -216,7 +401,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath },
         );
       }
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -224,7 +409,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath },
         );
       }
-      const deletedNodes = context.currentScene.nodes
+      const deletedNodes = env.nodes
         .filter(
           (candidate) =>
             candidate.path === operation.nodePath || candidate.path.startsWith(operation.nodePath + "/"),
@@ -258,7 +443,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath },
         );
       }
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -276,7 +461,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath, newParentPath: operation.newParentPath },
         );
       }
-      const newParent = context.currentScene.nodes.find((candidate) => candidate.path === operation.newParentPath);
+      const newParent = env.nodes.find((candidate) => candidate.path === operation.newParentPath);
       if (newParent === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -296,14 +481,14 @@ export class ChangeCoordinator {
       const toNodePath = operation.newParentPath === "."
         ? node.name
         : operation.newParentPath + "/" + node.name;
-      if (context.currentScene.nodes.some((candidate) => candidate.path === toNodePath)) {
+      if (env.nodes.some((candidate) => candidate.path === toNodePath)) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
           "A node with the same name already exists under the requested new parent.",
           { nodePath: toNodePath },
         );
       }
-      const fromSiblings = context.currentScene.nodes.filter((candidate) => {
+      const fromSiblings = env.nodes.filter((candidate) => {
         const separator = candidate.path.lastIndexOf("/");
         const candidateParentPath = separator < 0 ? "." : candidate.path.slice(0, separator);
         return candidate.path !== "." && candidateParentPath === fromParentPath;
@@ -316,7 +501,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath, fromParentPath },
         );
       }
-      const toIndex = context.currentScene.nodes.filter((candidate) => {
+      const toIndex = env.nodes.filter((candidate) => {
         const separator = candidate.path.lastIndexOf("/");
         const candidateParentPath = separator < 0 ? "." : candidate.path.slice(0, separator);
         return candidate.path !== "." && candidateParentPath === operation.newParentPath;
@@ -341,7 +526,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath },
         );
       }
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -359,14 +544,14 @@ export class ChangeCoordinator {
       const lastSeparator = operation.nodePath.lastIndexOf("/");
       const parentPath = lastSeparator < 0 ? "." : operation.nodePath.slice(0, lastSeparator);
       const newNodePath = parentPath === "." ? operation.newName : parentPath + "/" + operation.newName;
-      if (context.currentScene.nodes.some((candidate) => candidate.path === newNodePath)) {
+      if (env.nodes.some((candidate) => candidate.path === newNodePath)) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
           "A sibling node already uses the requested name.",
           { newNodePath },
         );
       }
-      const affectedPaths = context.currentScene.nodes
+      const affectedPaths = env.nodes
         .filter(
           (candidate) =>
             candidate.path === operation.nodePath || candidate.path.startsWith(operation.nodePath + "/"),
@@ -393,7 +578,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath },
         );
       }
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -411,7 +596,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath, newParentPath: operation.newParentPath },
         );
       }
-      const newParent = context.currentScene.nodes.find((candidate) => candidate.path === operation.newParentPath);
+      const newParent = env.nodes.find((candidate) => candidate.path === operation.newParentPath);
       if (newParent === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -422,14 +607,14 @@ export class ChangeCoordinator {
       const targetPath = operation.newParentPath === "."
         ? operation.newName
         : operation.newParentPath + "/" + operation.newName;
-      if (context.currentScene.nodes.some((candidate) => candidate.path === targetPath)) {
+      if (env.nodes.some((candidate) => candidate.path === targetPath)) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
           "A node with the requested duplicate name already exists under the target parent.",
           { targetPath },
         );
       }
-      const duplicatedNodes = context.currentScene.nodes
+      const duplicatedNodes = env.nodes
         .filter(
           (candidate) =>
             candidate.path === operation.nodePath || candidate.path.startsWith(operation.nodePath + "/"),
@@ -453,7 +638,7 @@ export class ChangeCoordinator {
         duplicatedNodes,
       };
     } else if (operation.kind === "scene.instantiate_scene") {
-      const parent = context.currentScene.nodes.find((candidate) => candidate.path === operation.parentPath);
+      const parent = env.nodes.find((candidate) => candidate.path === operation.parentPath);
       if (parent === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -471,7 +656,7 @@ export class ChangeCoordinator {
       const targetPath = operation.parentPath === "."
         ? operation.nodeName
         : operation.parentPath + "/" + operation.nodeName;
-      if (context.currentScene.nodes.some((candidate) => candidate.path === targetPath)) {
+      if (env.nodes.some((candidate) => candidate.path === targetPath)) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
           "A node with the requested instance name already exists under the target parent.",
@@ -491,8 +676,8 @@ export class ChangeCoordinator {
         nodeName: operation.nodeName,
       };
     } else if (operation.kind === "scene.connect_signal") {
-      const sourceNode = context.currentScene.nodes.find((candidate) => candidate.path === operation.sourcePath);
-      const targetNode = context.currentScene.nodes.find((candidate) => candidate.path === operation.targetPath);
+      const sourceNode = env.nodes.find((candidate) => candidate.path === operation.sourcePath);
+      const targetNode = env.nodes.find((candidate) => candidate.path === operation.targetPath);
       if (sourceNode === undefined || targetNode === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -500,14 +685,7 @@ export class ChangeCoordinator {
           { sourcePath: operation.sourcePath, targetPath: operation.targetPath },
         );
       }
-      const signalSnapshot = await this.bridge.readSceneSignals(projectRoot);
-      if (signalSnapshot.path !== scenePath || signalSnapshot.revision !== context.revision) {
-        throw new DomainError(
-          ERROR_CODES.REVISION_CONFLICT,
-          "The scene changed while reading its signal declarations.",
-          { expectedRevision: context.revision, actualRevision: signalSnapshot.revision },
-        );
-      }
+      const signalSnapshot = await env.readSignals();
       const sourceSignals = signalSnapshot.nodes.find((node) => node.nodePath === operation.sourcePath);
       const targetSignals = signalSnapshot.nodes.find((node) => node.nodePath === operation.targetPath);
       if (sourceSignals === undefined || !sourceSignals.signals.includes(operation.signalName)) {
@@ -560,8 +738,8 @@ export class ChangeCoordinator {
         methodName: operation.methodName,
       };
     } else if (operation.kind === "scene.disconnect_signal") {
-      const sourceNode = context.currentScene.nodes.find((candidate) => candidate.path === operation.sourcePath);
-      const targetNode = context.currentScene.nodes.find((candidate) => candidate.path === operation.targetPath);
+      const sourceNode = env.nodes.find((candidate) => candidate.path === operation.sourcePath);
+      const targetNode = env.nodes.find((candidate) => candidate.path === operation.targetPath);
       if (sourceNode === undefined || targetNode === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -569,14 +747,7 @@ export class ChangeCoordinator {
           { sourcePath: operation.sourcePath, targetPath: operation.targetPath },
         );
       }
-      const signalSnapshot = await this.bridge.readSceneSignals(projectRoot);
-      if (signalSnapshot.path !== scenePath || signalSnapshot.revision !== context.revision) {
-        throw new DomainError(
-          ERROR_CODES.REVISION_CONFLICT,
-          "The scene changed while reading its signal declarations.",
-          { expectedRevision: context.revision, actualRevision: signalSnapshot.revision },
-        );
-      }
+      const signalSnapshot = await env.readSignals();
       const sourceSignals = signalSnapshot.nodes.find((node) => node.nodePath === operation.sourcePath);
       const targetSignals = signalSnapshot.nodes.find((node) => node.nodePath === operation.targetPath);
       if (sourceSignals === undefined || !sourceSignals.signals.includes(operation.signalName)) {
@@ -629,7 +800,7 @@ export class ChangeCoordinator {
         methodName: operation.methodName,
       };
     } else if (operation.kind === "scene.add_group") {
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -653,7 +824,7 @@ export class ChangeCoordinator {
         group: operation.group,
       };
     } else if (operation.kind === "scene.remove_group") {
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -684,7 +855,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath },
         );
       }
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -693,7 +864,7 @@ export class ChangeCoordinator {
         );
       }
       const parentPath = operation.nodePath.split("/").slice(0, -1).join("/") || ".";
-      const siblings = context.currentScene.nodes.filter((candidate) => {
+      const siblings = env.nodes.filter((candidate) => {
         const candidateParent =
           candidate.path === "." ? null : candidate.path.split("/").slice(0, -1).join("/") || ".";
         return candidateParent === parentPath;
@@ -738,7 +909,7 @@ export class ChangeCoordinator {
           { nodePath: operation.nodePath },
         );
       }
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -755,7 +926,7 @@ export class ChangeCoordinator {
         );
       }
       if (operation.enabled) {
-        const collision = context.currentScene.nodes.find(
+        const collision = env.nodes.find(
           (candidate) =>
             candidate.path !== operation.nodePath &&
             candidate.name === node.name &&
@@ -781,13 +952,21 @@ export class ChangeCoordinator {
       };
     } else if (operation.kind === "scene.set_property") {
       const parsedOperation = sceneSetPropertySchema.parse(operation);
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === parsedOperation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === parsedOperation.nodePath);
       const before = node?.properties[parsedOperation.property];
+      if (node && node.path !== "." && parsedOperation.property === "size") {
+        const parent = node.path.split("/").slice(0, -1).join("/") || ".";
+        if (env.nodes.some((candidate) => candidate.path === parent && candidate.type === "VBoxContainer")) {
+          throw new DomainError(ERROR_CODES.VALIDATION_FAILED, "The parent VBoxContainer controls this node's size.");
+        }
+      }
+      // A node created earlier in the same plan has Godot's defaults, which the preview does not know.
+      const beforeUnknown = node !== undefined && before === undefined && env.createdInPlan(node.path);
       if (
         node === undefined ||
-        before === undefined ||
+        (before === undefined && !beforeUnknown) ||
         !this.nodeSupportsProperty(node.type, parsedOperation.property) ||
-        !this.propertyValueMatches(parsedOperation.property, before)
+        (before !== undefined && !this.propertyValueMatches(parsedOperation.property, before))
       ) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -798,13 +977,15 @@ export class ChangeCoordinator {
       diff = {
         kind: "scene.set_property" as const,
         target: scenePath + ":" + operation.nodePath + ":" + operation.property,
-        summary: "Set " + operation.property + " on " + operation.nodePath + " in " + scenePath,
+        summary: beforeUnknown
+          ? "Set " + operation.property + " on " + operation.nodePath + " (created earlier in this plan) in " + scenePath
+          : "Set " + operation.property + " on " + operation.nodePath + " in " + scenePath,
         property: operation.property,
-        before,
+        ...(beforeUnknown ? { createdInPlan: true as const } : { before }),
         after: operation.value,
       };
     } else if (operation.kind === "scene.attach_script") {
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -820,7 +1001,7 @@ export class ChangeCoordinator {
         scriptPath: operation.scriptPath,
       };
     } else if (operation.kind === "scene.detach_script") {
-      const node = context.currentScene.nodes.find((candidate) => candidate.path === operation.nodePath);
+      const node = env.nodes.find((candidate) => candidate.path === operation.nodePath);
       if (node === undefined) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
@@ -845,6 +1026,13 @@ export class ChangeCoordinator {
         nodePath: operation.nodePath,
         scriptPath: parsedScriptPath.data,
       };
+    } else if (operation.kind === "checkpoint.restore") {
+      if (!this.bridge.compareFiles) throw new DomainError(ERROR_CODES.OPERATION_REJECTED, "Update the editor plugin to use checkpoints.");
+      const comparison = await this.bridge.compareFiles(projectRoot, operation.id);
+      if (!comparison.changes.length) throw new DomainError(ERROR_CODES.OPERATION_REJECTED, "All files already match this checkpoint.");
+      expectedFileRevision = comparison.revision;
+      diff = { ...comparison, kind: operation.kind, target: operation.id,
+        summary: `Restore ${comparison.changes.length} saved files on disk. Reload affected editor tabs after verifying.` };
     } else if (operation.kind === "scene.save") {
       if (operation.scenePath !== scenePath) {
         throw new DomainError(
@@ -1091,21 +1279,7 @@ export class ChangeCoordinator {
         after: operation.replacement,
       };
     }
-    const plan = changePlanSchema.parse({
-      schemaVersion: "0.2",
-      planId,
-      projectRoot,
-      expectedRevision: planExpectedRevision,
-      expectedFileRevision,
-      mode: "preview",
-      reason: parsedInput.reason,
-      operations: [operation],
-      diff: [diff],
-    });
-
-    await this.planStore.save(projectRoot, { plan, state: "preview" });
-    void this.prunePlansIfDue(projectRoot);
-    return plan;
+    return { diff: changeDiffSchema.parse(diff), expectedFileRevision, expectedRevision: planExpectedRevision };
   }
 
   async confirmChange(input: ConfirmChangeInput): Promise<ConfirmedChange> {
@@ -1214,6 +1388,10 @@ export class ChangeCoordinator {
         planId: storedPlan.plan.planId,
         expectedRevision: storedPlan.plan.expectedRevision,
         expectedFileRevision: storedPlan.plan.expectedFileRevision ?? undefined,
+        // Only multi-operation plans carry this; older plugins reject unknown fields.
+        ...(storedPlan.plan.expectedFileRevisions === undefined
+          ? {}
+          : { expectedFileRevisions: storedPlan.plan.expectedFileRevisions }),
         operations: storedPlan.plan.operations,
       });
       storedPlan.state = "applied";
@@ -1457,6 +1635,15 @@ export class ChangeCoordinator {
     return this.associateDiagnostics(projectRoot, diagnostics);
   }
 
+  async runPlaytest<T extends { runId: string; passed: boolean }>(
+    projectRoot: string, scenePath: string, action: () => Promise<T>,
+  ): Promise<T> {
+    return this.withProjectLease(projectRoot, undefined, () =>
+      this.withAudit("run", projectRoot, null, { scenePath, playtest: true }, action,
+        ({ runId, passed }) => ({ runId, passed })),
+    );
+  }
+
   async runScene(input: RunSceneInput): Promise<RunDiagnostics> {
     return this.withAudit("run", input.projectRoot, null, input, () =>
       this.runSceneInternal(input),
@@ -1561,6 +1748,7 @@ export class ChangeCoordinator {
         planId,
         reason: storedPlan.plan.reason,
         operationKind: storedPlan.plan.operations[0]?.kind ?? "unknown",
+        operationCount: storedPlan.plan.operations.length,
         appliedRevision: storedPlan.appliedRevision ?? null,
         appliedEditorSessionId: storedPlan.appliedEditorSessionId ?? null,
         recoveryRequired,
@@ -1664,21 +1852,28 @@ export class ChangeCoordinator {
       );
     }
 
-    if (plan.expectedFileRevision !== null) {
-      const snapshot = await this.readFileRevisionSnapshot(plan.projectRoot, operation);
+    // A multi-operation plan guards each operation's file; a single operation uses expectedFileRevision.
+    const expectedFileRevisions = plan.expectedFileRevisions ?? [plan.expectedFileRevision];
+    for (const [operationIndex, expectedFileRevision] of expectedFileRevisions.entries()) {
+      const fileOperation = plan.operations[operationIndex];
+      if (expectedFileRevision === null || fileOperation === undefined) {
+        continue;
+      }
+      const snapshot = await this.readFileRevisionSnapshot(plan.projectRoot, fileOperation);
       if (snapshot === null) {
         throw new DomainError(
           ERROR_CODES.VALIDATION_FAILED,
           "The plan file revision is only valid for file and project setting operations.",
         );
       }
-      if (snapshot.revision !== plan.expectedFileRevision) {
+      if (snapshot.revision !== expectedFileRevision) {
         throw new DomainError(
           ERROR_CODES.REVISION_CONFLICT,
           "The file changed after the plan was created.",
           {
-            expectedFileRevision: plan.expectedFileRevision,
+            expectedFileRevision,
             actualFileRevision: snapshot.revision,
+            ...(plan.expectedFileRevisions === undefined ? {} : { operationIndex }),
           },
         );
       }
@@ -1695,6 +1890,8 @@ export class ChangeCoordinator {
     operation: ChangeOperation,
   ): Promise<{ revision: string } | null> {
     switch (operation.kind) {
+      case "checkpoint.restore":
+        return this.bridge.compareFiles?.(projectRoot, operation.id) ?? null;
       case "script.replace_range":
       case "script.create_file":
         return this.bridge.readScript(projectRoot, operation.scriptPath);
@@ -1719,7 +1916,7 @@ export class ChangeCoordinator {
 
   private nodeSupportsProperty(nodeType: string, property: string): boolean {
     if (property === "visible") {
-      return ["Node2D", "Control", "Label", "ColorRect"].includes(nodeType);
+      return ["Node2D", "Control", "Label", "Button", "VBoxContainer", "ColorRect"].includes(nodeType);
     }
     if (property === "position") {
       return nodeType === "Node2D";
@@ -1728,10 +1925,10 @@ export class ChangeCoordinator {
       return nodeType === "Node2D";
     }
     if (property === "size") {
-      return ["Control", "Label", "ColorRect"].includes(nodeType);
+      return ["Control", "Label", "Button", "VBoxContainer", "ColorRect"].includes(nodeType);
     }
     if (property === "text") {
-      return nodeType === "Label";
+      return nodeType === "Label" || nodeType === "Button";
     }
     if (property === "color") {
       return nodeType === "ColorRect";
@@ -1830,6 +2027,7 @@ export class ChangeCoordinator {
     planId: string | null,
     input: unknown,
     action: () => Promise<T>,
+    summarize: (output: T) => unknown = (output) => output,
   ): Promise<T> {
     const entry: OperationAuditEntry = {
       operationId: randomUUID(),
@@ -1848,7 +2046,7 @@ export class ChangeCoordinator {
       const output = await action();
       entry.status = "succeeded";
       entry.finishedAt = new Date().toISOString();
-      entry.output = output;
+      entry.output = summarize(output);
       await this.auditStore.append(entry);
       return output;
     } catch (error) {

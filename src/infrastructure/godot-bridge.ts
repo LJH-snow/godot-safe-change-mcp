@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { ChangePlan, fileComparisonSchema } from "../domain/change-contracts.js";
 import type { ProjectSettingKey } from "../domain/change-contracts.js";
 import type {
   AcceptRequest,
@@ -22,6 +24,8 @@ import type {
 import { ERROR_CODES, DomainError } from "../domain/errors.js";
 
 export interface GodotBridge {
+  compareFiles?(projectRoot: string, id: string): Promise<z.infer<typeof fileComparisonSchema>>;
+  presentReview?(plan: ChangePlan): Promise<void>;
   getContext(projectRoot: string): Promise<EditorContext>;
   applyChange(projectRoot: string, request: ApplyChangeRequest): Promise<ChangeReport>;
   rollbackChange(projectRoot: string, request: RollbackRequest): Promise<RollbackReport>;

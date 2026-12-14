@@ -18,11 +18,15 @@
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
-Godot Safe Change MCP 是一个面向 Agent 的 MCP Server：TypeScript 负责工具契约、预览计划、确认、任务编排和审计；Godot EditorPlugin 负责真实编辑器上下文、UndoRedo、运行控制和诊断采集。
+让 AI 在 Godot 中修改场景。先看差异，再确认写入。用游戏内操作验证结果，需要时恢复原文件。
 
-它不把 Godot 暴露成任意 RPC，而是把一次变更约束成一条可验证的闭环：
+[![Orbit Courier 实机演示，发现拼写错误、审查、保存、点击验证、回滚](docs/assets/orbit-courier.gif)](examples/orbit/README.md)
 
-> 读取上下文 → 生成 Diff → 用户确认 → 获取项目 Lease → 通过 Godot UndoRedo 应用 → 运行/验证 → 安全回滚
+**12 秒实机演示** · 游戏截图来自 Godot，操作说明和指针为后期标注。源码版功能，测试副本按预设规则确认两份计划。
+
+[运行小游戏](examples/orbit/README.md) · [安装](#quick-start) · [工具与示例](docs/WORKBENCH.md) · [验证记录](docs/ORBIT_REPORT.md)
+
+<details><summary>查看 Inspector 和基础变更流程</summary>
 
 <p align="center">
   <img src="docs/assets/mcp-inspector-tools.jpg" alt="MCP Inspector showing Godot Safe Change MCP tools" width="100%">
@@ -36,12 +40,22 @@ Godot Safe Change MCP 是一个面向 Agent 的 MCP Server：TypeScript 负责�
 
 <p align="center"><sub>真实 starter fixture 工作流：context → search → preview → confirm → apply → rollback。</sub></p>
 
+</details>
+
 ## 为什么使用它
 
 - **面向意图，而不是任意 RPC**：Agent 请求的是创建、移动、实例化、修改属性、运行和验证等受限操作。
 - **每次写入都有证据**：Preview Diff、expected revision、用户确认、operation ID、Godot UndoRedo 和 rollback report 串成完整记录。
 - **适合多窗口协作**：项目 Lease、heartbeat、TTL 接管和稳定的 PROJECT_BUSY 防止两个 MCP 进程互相覆盖。
 - **真实 Godot 验证**：GitHub Actions 在 Godot 4.5.1 与 4.7.2 上运行同一套 EditorPlugin fixture smoke。
+
+## 源码版新增能力（尚未发布）
+
+使用配套的服务端和完整插件目录。`preview_scene_change` 现可通过 `operations` 将 2–10 项内存场景修改合为一个计划。保存和文件写入单独确认。在 Godot 面板查看变更树，使用 `preview_ui_menu` 生成纵向菜单、`verify_ui_layout` 检查布局、`analyze_change_impact` 查找引用候选。`file_checkpoints` 支持跨会话恢复磁盘文件。
+
+可选的 `SafePlaytest` 调试 Autoload 支持输入、断言、截图及诊断修复预览。详见[审查、运行测试和恢复示例](docs/VERIFIED_WORKFLOW.md)。
+
+[查看 Godot 面板状态演示（示例数据，8 秒）](docs/assets/review-dock.gif)
 
 ## Quick Start
 
@@ -164,6 +178,10 @@ flowchart LR
 
 | 领域 | 能力 | 说明 |
 | --- | --- | --- |
+| 连接与引用 | `project_doctor`, `project_dependencies`, `analyze_change_impact`, `preview_safe_rename` | 配置建议、字面引用与叶节点重命名预览 |
+| 操作与恢复 | `preview_ui_menu`, `sync_editor_review`, `file_checkpoints`, `create_checkpoint`, `list_checkpoints`, `compare_checkpoint`, `preview_restore_checkpoint`, `delete_checkpoint` | 菜单、面板决策、文件恢复 |
+| 视觉与试玩 | `verify_ui_layout`, `capture_editor_viewport`, `compare_screenshots`, `run_playtest`, `verify_feature` | 控件边界、输入、截图、帧耗时 |
+| 修复与任务 | `diagnose_failure`, `preview_fix`, `run_repair_loop`, `plan_feature`, `list_tasks`, `generate_task_report` | 分步确认、重试限制、任务进度 |
 | 项目理解 | <code>project_overview</code>、<code>search_project</code>、<code>find_references</code> | 搜索场景、节点、脚本、资源、信号、输入和反向引用；编辑器离线时使用本地只读索引。 |
 | 编辑器上下文 | <code>editor_context</code> | 返回完整当前场景树（含节点分组）、选中节点安全属性、打开资源、运行状态和诊断。 |
 | 场景结构 | create、delete、reparent、rename、duplicate、reorder、instantiate、connect/disconnect signal、add/remove group | 所有 NodePath、名称、父子关系、实例源路径、兄弟索引、signal/method 和分组名都经过边界校验；连接、断开和分组变更通过 Godot UndoRedo apply/rollback。 |

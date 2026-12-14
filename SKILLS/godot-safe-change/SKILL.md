@@ -11,7 +11,7 @@ Use the repository's existing control plane and bridge instead of inventing a di
 
 1. Read the current project context with the existing read-only tools (project_overview, editor_context, and search_project) before proposing a mutation. Establish the current scene, node path, file or project-settings revision, and connected editor state.
 2. Inspect git status and the relevant diff before editing source. Preserve unrelated uncommitted work from another window; make the smallest stale-safe edit that fits the current files.
-3. Choose one allowlisted domain operation. Keep preview and apply as separate states. A preview must contain the exact target, before value or snapshot, expected revision, bounded diff, and rollback information without changing the project.
+3. Choose one allowlisted operation or 2–10 in-memory scene operations in order. Summarize every diff entry. Keep save and file changes separate. Keep preview and apply as separate states. A preview must contain the exact target, before value or snapshot, expected revision, bounded diff, and rollback information without changing the project.
 4. Require the existing confirmation step and expected revision at apply time. For task work, use the task's lease or operation lease before invoking a write. Do not treat an agent's intention or a successful preview as confirmation.
 5. Apply through the existing coordinator and loopback bridge. Scene mutations must be committed by the plugin through Godot UndoRedo. Script and resource edits must use the repository's bounded path checks, revision guard, temporary file, and atomic replacement. Input-action changes must go through the guarded ProjectSettings path.
 6. Verify the actual editor or file state after apply. Capture the operation ID, new revision, concrete change report, run status, diagnostics, and task timeline evidence. A successful HTTP response alone is not verification.
@@ -27,3 +27,12 @@ Use the repository's existing control plane and bridge instead of inventing a di
 - Preserve stable machine-readable error codes and structured details when rejecting stale revisions, unsafe paths, missing editor state, failed verification, or busy leases.
 
 Read references/operation-matrix.md when adding an operation or changing its guard, rollback, or verification behavior.
+
+## Editor review and playtests
+
+- Use `analyze_change_impact` before renaming or deleting a referenced node. Report candidate matches and incomplete coverage.
+- Check the selected plan with `sync_editor_review`. Respect rejection and stale state. When the user approves in the dock, pass the exact confirm object and call apply separately. Sync rollback only for the requested stack top.
+- Use `verify_ui_layout` for bounds and `run_playtest` for saved scenes with the optional debug autoload. Check the report's passed field and concrete assertions. A repair hint creates a new preview requiring its own approval. Request images only when needed.
+- File checkpoint restore changes disk. Review every file, keep external edits and reload affected tabs after verification. Never silently delete a backup.
+
+For matching source builds, start with `project_doctor`. Check `project_dependencies` and `preview_safe_rename` before a rename. Follow the [replay guide](../../docs/WORKBENCH.md) for `run_repair_loop`. Review and confirm every plan independently, including the full-scene save. On interruption inspect `list_applied_plans` and `list_tasks` before resuming.

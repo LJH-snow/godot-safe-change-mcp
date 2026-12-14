@@ -82,3 +82,20 @@ The setting lifecycle in `tests/godot-runtime-smoke.mjs` proves the bounded cont
 ## Safety interpretation
 
 Passing smoke proves the bounded contract and the tested fixture path; it does not authorize arbitrary code execution, public bridge exposure, skipped confirmation, stale revision writes, or automatic community posting. Every new capability must add a focused test, a real fixture assertion when applicable, and a documented evidence entry here.
+
+## 2026-12-14 local source build
+
+The [verification guide](VERIFIED_WORKFLOW.md) covers the new tools. This entry describes a local working tree, with no release or hosted CI claim.
+
+| Check | Evidence |
+| --- | --- |
+| TypeScript | Typecheck and 195 tests passed |
+| Godot 4.5.1 and 4.7.2 on macOS | Editor smoke and two-process starter passed on both versions |
+| Godot 4.7.2 rendered run | MCP returned editor, game and Control PNGs. RGB comparison detected a change |
+| Dock and playtest | Approval, rejection, mismatched operations, stale scene indicator, four-control menu rollback, button click, input, text assertion, failure stop and diagnostic preview |
+| Saved file recovery | Restart, script restore, scene plus script restore, revision conflict, rollback and a second-file write failure with compensation |
+| Package | Clean consumer installation and bundle import passed using cached npm dependencies after network resets |
+
+The [dock animation](assets/review-dock.gif) shows the real widget with sample data. The runtime tests use temporary project copies. No external user trial or automatic release was performed.
+
+See the [Orbit Courier test report](ORBIT_REPORT.md) for rendered replay, diagnostics, layout, approval and recovery evidence on both engine versions.

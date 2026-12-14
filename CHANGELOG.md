@@ -4,7 +4,11 @@ All notable changes to Godot Safe Change MCP will be documented here.
 
 ## Unreleased
 
-- Nothing yet.
+- Added setup diagnostics, dependency and leaf rename previews, resumable acceptance tasks, runtime layout and profiling, approval-based repair loops, and the playable Orbit Courier walkthrough.
+
+- Preview 2–10 in-memory scene operations together, simulate intermediate nodes, compensate partial failure and roll back one plan. Added Button, VBoxContainer and menu previews.
+- Added the Godot review tree, opt-in approval, rollback requests, reference impact candidates, layout checks, viewport captures and sample comparison.
+- Added optional debug playtests with assertions, input replay and repair previews. Added local script and multi-file checkpoints with guarded restore previews. See PRIVACY.md for storage and image disclosure.
 
 ## 1.6.0 - 2026-12-09
 
